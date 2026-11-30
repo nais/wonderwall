@@ -24,7 +24,8 @@ jobs:
       GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/wonderwall
       GAR_IMAGE: europe-north1-docker.pkg.dev/nais-io/nais/images/wonderwall
     outputs:
-      build_version: ${{ steps.image.outputs.build_version }}
+      chart_version_wonderwall: ${{ steps.charts.outputs.wonderwall }}
+      chart_version_forward_auth: ${{ steps.charts.outputs.forward_auth }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
@@ -64,6 +65,16 @@ jobs:
           echo "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$GAR_TOKEN" | crane auth login europe-north1-docker.pkg.dev -u oauth2accesstoken --password-stdin
           mise run ci:tag-images "$VERSION" "$GITHUB_SHA" "$GHCR_IMAGE" "$GAR_IMAGE"
+      - name: Find charts
+        id: charts
+        env:
+          BUILD_VERSION: ${{ steps.image.outputs.build_version }}
+          CHART_REPOSITORY: europe-north1-docker.pkg.dev/nais-io/nais/feature
+        run: |
+          wonderwall="$(mise run ci:find-chart "$CHART_REPOSITORY/wonderwall" "$BUILD_VERSION")"
+          forward_auth="$(mise run ci:find-chart "$CHART_REPOSITORY/wonderwall-forward-auth" "$BUILD_VERSION")"
+          echo "wonderwall=$wonderwall" >> "$GITHUB_OUTPUT"
+          echo "forward_auth=$forward_auth" >> "$GITHUB_OUTPUT"
       - name: Create GitHub release
         env:
           CHANGELOG: ${{ steps.info.outputs.changelog }}
@@ -80,12 +91,11 @@ jobs:
       id-token: write
     env:
       CHART_REGISTRY: oci://europe-north1-docker.pkg.dev/nais-io/nais/feature
-      CHART_VERSION: 1.0.0-${{ needs.release.outputs.build_version }}
     steps:
       - uses: nais/fasit-deploy@53e433b1bdd08fc622e03a78584c0832c9083bd3 # ratchet:nais/fasit-deploy@v4
         with:
           chart: ${{ env.CHART_REGISTRY }}/wonderwall
-          version: ${{ env.CHART_VERSION }}
+          version: ${{ needs.release.outputs.chart_version_wonderwall }}
           targets: |
             [
               { "target": { "kind": "tenant" } }
@@ -93,7 +103,7 @@ jobs:
       - uses: nais/fasit-deploy@53e433b1bdd08fc622e03a78584c0832c9083bd3 # ratchet:nais/fasit-deploy@v4
         with:
           chart: ${{ env.CHART_REGISTRY }}/wonderwall-forward-auth
-          version: ${{ env.CHART_VERSION }}
+          version: ${{ needs.release.outputs.chart_version_forward_auth }}
           targets: |
             [
               { "target": { "kind": "management" } }

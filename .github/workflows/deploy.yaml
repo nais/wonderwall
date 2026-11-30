@@ -54,8 +54,19 @@ jobs:
           push: true
           push_ghcr: true
           workload_identity_provider: ${{ secrets.NAIS_IO_WORKLOAD_IDENTITY_PROVIDER }}
+      - name: Resolve chart versions
+        id: chart_versions
+        env:
+          BUILD_VERSION: ${{ steps.build_push_sign.outputs.version }}
+        run: |
+          wonderwall="$(yq '.version' charts/wonderwall/Chart.yaml)"
+          forward_auth="$(yq '.version' charts/wonderwall-forward-auth/Chart.yaml)"
+          echo "wonderwall=$wonderwall-$BUILD_VERSION" >> "$GITHUB_OUTPUT"
+          echo "forward_auth=$forward_auth-$BUILD_VERSION" >> "$GITHUB_OUTPUT"
     outputs:
       version: ${{ steps.build_push_sign.outputs.version }}
+      chart_version_wonderwall: ${{ steps.chart_versions.outputs.wonderwall }}
+      chart_version_forward_auth: ${{ steps.chart_versions.outputs.forward_auth }}
   charts:
     needs: build
     name: Build and push chart
@@ -92,7 +103,7 @@ jobs:
         env:
           CHART_PATH: ./charts/${{ matrix.chart }}
         run: |
-          base_version="1.0.0"
+          base_version="$(yq '.version' < "${{ env.CHART_PATH }}/Chart.yaml")"
           chart_version="${base_version}-${{ needs.build.outputs.version }}"
 
           yq eval \
@@ -125,7 +136,7 @@ jobs:
       - uses: nais/fasit-deploy@53e433b1bdd08fc622e03a78584c0832c9083bd3 # ratchet:nais/fasit-deploy@v4
         with:
           chart: oci://${{ env.GOOGLE_REGISTRY }}/nais-io/nais/feature/wonderwall
-          version: "1.0.0-${{ needs.build.outputs.version }}"
+          version: ${{ needs.build.outputs.chart_version_wonderwall }}
           targets: |
             [
               { "target": { "kind": "tenant", "tenant": "ci-nais" }, "wait": true },
@@ -134,7 +145,7 @@ jobs:
       - uses: nais/fasit-deploy@53e433b1bdd08fc622e03a78584c0832c9083bd3 # ratchet:nais/fasit-deploy@v4
         with:
           chart: oci://${{ env.GOOGLE_REGISTRY }}/nais-io/nais/feature/wonderwall-forward-auth
-          version: "1.0.0-${{ needs.build.outputs.version }}"
+          version: ${{ needs.build.outputs.chart_version_forward_auth }}
           targets: |
             [
               { "target": { "kind": "management", "tenant": "ci-nais" }, "wait": true },
