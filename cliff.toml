@@ -8,6 +8,9 @@ body = """
 {{ commit.message | upper_first }} ({{ commit.id | truncate(length=7, end="") }})\
 {% endfor %}
 {% endfor %}
+{% if commits and previous.version %}
+**Full changelog:** https://github.com/nais/wonderwall/compare/{{ previous.version }}...{{ version }}
+{% endif %}
 """
 trim = true
 

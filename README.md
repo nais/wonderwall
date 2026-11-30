@@ -123,6 +123,7 @@ mise run release 1.4.0    # explicit version
 ```
 
 Mark breaking changes with `!` or a `BREAKING CHANGE:` footer.
+Pull requests get a comment with a preview of the next release.
 
 ## Docker Images
 
