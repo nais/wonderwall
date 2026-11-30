@@ -20,14 +20,17 @@ filter_unconventional = true
 protect_breaking_commits = true
 tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
 commit_parsers = [
-  { message = "^feat", group = "<!-- 0 -->Features" },
-  { message = "^fix", group = "<!-- 1 -->Bug fixes" },
-  { message = "^perf", group = "<!-- 2 -->Performance" },
-  { message = "^revert", group = "<!-- 3 -->Reverts" },
-  { message = "^docs", group = "<!-- 4 -->Documentation" },
-  { message = "^build\\(deps\\)", group = "<!-- 5 -->Dependencies" },
-  { message = ".*", skip = true },
+  { message = "^feat", group = "<!-- 0 -->:rocket: Features" },
+  { message = "^fix", group = "<!-- 1 -->:bug: Bug fixes" },
+  { message = "^perf", group = "<!-- 2 -->:zap: Performance" },
+  { message = "^revert", group = "<!-- 3 -->:rewind: Reverts" },
+  { message = "^docs", group = "<!-- 4 -->:memo: Documentation" },
+  { message = "^build\\(deps\\)", group = "<!-- 5 -->:arrow_up: Dependencies" },
+  { message = "^ci", skip = true },
+  { message = ".*", group = "<!-- 6 -->:gear: Miscellaneous" },
 ]
 
 [bump]
 initial_tag = "v1.0.0"
+# By default, types such as refactor, build and chore do not bump the version, which blocks releasing them.
+no_increment_regex = "^ci$"
