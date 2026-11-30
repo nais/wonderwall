@@ -16,7 +16,8 @@ shift 2
 images=("$@")
 
 # The build workflow tags images as <timestamp>-<short commit>.
-build_tag="$(crane ls "${images[0]}" | grep -E -- "-${commit::7}$" | sort | tail -n 1 || true)"
+tags="$(crane ls "${images[0]}")"
+build_tag="$(grep -E -- "-${commit::7}$" <<<"$tags" | sort | tail -n 1 || true)"
 if [[ -z "$build_tag" ]]; then
 	fail "No image found for $commit; wait for the build workflow to publish it."
 fi
