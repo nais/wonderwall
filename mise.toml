@@ -31,6 +31,10 @@ run = '''go run cmd/wonderwall/main.go \
     --log-format=text
 '''
 
+[tasks."release:preview"]
+description = "Show the next release version and changelog"
+run = "mise run ci:release-info"
+
 [tasks.release]
 description = "Release the latest master commit and roll it out to production tenants"
 usage = 'arg "[version]" help="Override the computed version, e.g. 1.2.3"'

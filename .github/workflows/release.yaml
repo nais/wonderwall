@@ -42,25 +42,11 @@ jobs:
             echo "::error ::Build for $GITHUB_SHA has not succeeded (conclusion: '${conclusion:-in progress or missing}'); wait for it and retry."
             exit 1
           fi
-      - name: Resolve version
-        id: version
+      - name: Resolve release info
+        id: info
         env:
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          version="${INPUT_VERSION#v}"
-          if [ -z "$version" ]; then
-            version="$(git cliff --bumped-version)"
-            version="${version#v}"
-          fi
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error ::Invalid version '$version'; expected MAJOR.MINOR.PATCH."
-            exit 1
-          fi
-          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
-            echo "::error ::Tag v$version already exists."
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          VERSION: ${{ inputs.version }}
+        run: mise run ci:release-info ${VERSION:+"$VERSION"}
       - id: auth
         name: Authenticate to Google Cloud
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # ratchet:google-github-actions/auth@v3
@@ -73,47 +59,18 @@ jobs:
         env:
           GAR_TOKEN: ${{ steps.auth.outputs.access_token }}
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.info.outputs.version }}
         run: |
           echo "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$GAR_TOKEN" | crane auth login europe-north1-docker.pkg.dev -u oauth2accesstoken --password-stdin
-
-          # The build workflow tags images as <timestamp>-<short sha>.
-          short_sha="${GITHUB_SHA::7}"
-          source_tag="$(crane ls "$GHCR_IMAGE" | grep -E -- "-${short_sha}$" | sort | tail -n 1 || true)"
-          if [ -z "$source_tag" ]; then
-            echo "::error ::No image found for $GITHUB_SHA; wait for the build workflow to publish it."
-            exit 1
-          fi
-
-          major="${VERSION%%.*}"
-          minor="${VERSION%.*}"
-          for image in "$GHCR_IMAGE" "$GAR_IMAGE"; do
-            # Allow reruns of a partially completed release, but never move an existing version tag.
-            source_digest="$(crane digest "$image:$source_tag")"
-            if existing_digest="$(crane digest "$image:$VERSION" 2>/dev/null)" && [ "$existing_digest" != "$source_digest" ]; then
-              echo "::error ::$image:$VERSION already exists with a different digest ($existing_digest)."
-              exit 1
-            fi
-          done
-          for image in "$GHCR_IMAGE" "$GAR_IMAGE"; do
-            for tag in "$VERSION" "$minor" "$major"; do
-              crane tag "$image:$source_tag" "$tag"
-            done
-            echo "Tagged \`$image:$source_tag\` as $VERSION, $minor and $major." >> "$GITHUB_STEP_SUMMARY"
-          done
-          echo "build_version=$source_tag" >> "$GITHUB_OUTPUT"
+          mise run ci:tag-images "$VERSION" "$GITHUB_SHA" "$GHCR_IMAGE" "$GAR_IMAGE"
       - name: Create GitHub release
         env:
+          CHANGELOG: ${{ steps.info.outputs.changelog }}
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.info.outputs.version }}
         run: |
-          if git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' >/dev/null 2>&1; then
-            git cliff --unreleased --tag "v$VERSION" --strip all > notes.md
-          else
-            echo "Initial release." > notes.md
-          fi
-          printf '\n### Image\n\n`%s:%s`\n' "$GHCR_IMAGE" "$VERSION" >> notes.md
+          printf '%s\n\n### Image\n\n`%s:%s`\n' "$CHANGELOG" "$GHCR_IMAGE" "$VERSION" > notes.md
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
   rollout:
     name: Rollout

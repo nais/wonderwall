@@ -117,6 +117,7 @@ Pushes to `master` deploy to the `ci-nais` and `dev-nais` tenants.
 To release the latest `master` commit to all other tenants, wait for its build to succeed and run:
 
 ```shell
+mise run release:preview  # show the next version and changelog
 mise run release          # version from conventional commits
 mise run release 1.4.0    # explicit version
 ```
