@@ -92,7 +92,7 @@ jobs:
     env:
       CHART_REGISTRY: oci://europe-north1-docker.pkg.dev/nais-io/nais/feature
     steps:
-      - uses: nais/fasit-deploy@53e433b1bdd08fc622e03a78584c0832c9083bd3 # ratchet:nais/fasit-deploy@v4
+      - uses: nais/fasit-deploy@80eadb41b3fa0489493693c5876737c67610cd5d # ratchet:nais/fasit-deploy@v4
         with:
           chart: ${{ env.CHART_REGISTRY }}/wonderwall
           version: ${{ needs.release.outputs.chart_version_wonderwall }}
@@ -100,7 +100,7 @@ jobs:
             [
               { "target": { "kind": "tenant" } }
             ]
-      - uses: nais/fasit-deploy@53e433b1bdd08fc622e03a78584c0832c9083bd3 # ratchet:nais/fasit-deploy@v4
+      - uses: nais/fasit-deploy@80eadb41b3fa0489493693c5876737c67610cd5d # ratchet:nais/fasit-deploy@v4
         with:
           chart: ${{ env.CHART_REGISTRY }}/wonderwall-forward-auth
           version: ${{ needs.release.outputs.chart_version_forward_auth }}
