@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/nais/wonderwall/pkg/cookie"
 	"github.com/nais/wonderwall/pkg/mock"
 	openidclient "github.com/nais/wonderwall/pkg/openid/client"
+	"github.com/nais/wonderwall/pkg/router"
 	"github.com/nais/wonderwall/pkg/session"
 	urlpkg "github.com/nais/wonderwall/pkg/url"
 )
@@ -171,6 +173,48 @@ func TestLogoutCallback_WithRedirect(t *testing.T) {
 	rpClient := idp.RelyingPartyClient()
 	login(t, rpClient, idp)
 	logout(t, rpClient, idp, redirect)
+}
+
+func TestLogoutCookie_ScopedToIngressPath(t *testing.T) {
+	cfg := mock.Config()
+	cfg.Ingresses = []string{mock.Ingress + "/prefix"}
+	idp := mock.NewIdentityProvider(cfg)
+	defer idp.Close()
+	handler := router.New(idp.RelyingPartyHandler, cfg)
+
+	serve := func(target string, cookies ...*http.Cookie) *http.Response {
+		req := httptest.NewRequest(http.MethodGet, mock.Ingress+target, nil)
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		req.Header.Set("Sec-Fetch-Dest", "document")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Result()
+	}
+	logoutCookies := func(resp *http.Response) []*http.Cookie {
+		var result []*http.Cookie
+		for _, c := range resp.Cookies() {
+			if c.Name == cookie.Logout {
+				result = append(result, c)
+			}
+		}
+		return result
+	}
+
+	logoutResp := serve("/prefix/oauth2/logout")
+	require.Equal(t, http.StatusFound, logoutResp.StatusCode)
+	set := logoutCookies(logoutResp)
+	require.Len(t, set, 1)
+	assert.Equal(t, "/prefix", set[0].Path)
+
+	callbackResp := serve("/prefix/oauth2/logout/callback", &http.Cookie{Name: set[0].Name, Value: set[0].Value})
+	require.Equal(t, http.StatusFound, callbackResp.StatusCode)
+	cleared := logoutCookies(callbackResp)
+	require.Len(t, cleared, 1)
+	assert.Equal(t, "/prefix", cleared[0].Path)
+	assert.Equal(t, -1, cleared[0].MaxAge)
 }
 
 func TestFrontChannelLogout(t *testing.T) {

@@ -361,7 +361,7 @@ func (s *Standalone) Logout(w http.ResponseWriter, r *http.Request) {
 		canonicalRedirect = s.Redirect.Canonical(r)
 	}
 
-	err = logout.SetCookie(w, s.CookieOptions, s.Crypter, canonicalRedirect)
+	err = logout.SetCookie(w, s.GetCookieOptions(r), s.Crypter, canonicalRedirect)
 	if err != nil {
 		s.InternalError(w, r, fmt.Errorf("logout: setting logout cookie: %w", err))
 		return
@@ -401,7 +401,7 @@ func (s *Standalone) LogoutCallback(w http.ResponseWriter, r *http.Request) {
 	r, span := otel.StartSpanFromRequest(r, "LogoutCallback")
 	defer span.End()
 	logger := mw.LogEntryFrom(r)
-	cookie.Clear(w, cookie.Logout, s.CookieOptions)
+	cookie.Clear(w, cookie.Logout, s.GetCookieOptions(r))
 
 	logoutCookie, err := openid.GetLogoutCookie(r, s.Crypter)
 	if err != nil {
