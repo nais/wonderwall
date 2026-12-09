@@ -28,7 +28,9 @@ func TestProofer(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("required claims and signature", func(t *testing.T) {
+		before := time.Now().Truncate(time.Second)
 		encoded, err := proofer.Proof(t.Context(), http.MethodGet, target, "", "")
+		after := time.Now().Truncate(time.Second)
 		require.NoError(t, err)
 
 		publicKey, err := proofer.key.PublicKey()
@@ -46,7 +48,7 @@ func TestProofer(t *testing.T) {
 
 		issued, ok := token.IssuedAt()
 		require.True(t, ok)
-		assert.LessOrEqual(t, time.Since(issued), time.Second)
+		assert.WithinRange(t, issued, before, after)
 	})
 
 	t.Run("method and target", func(t *testing.T) {
