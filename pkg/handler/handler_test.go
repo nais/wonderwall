@@ -83,7 +83,8 @@ func TestLoginPrompt(t *testing.T) {
 
 	cookies := rpClient.Jar.Cookies(loginURL)
 	sessionCookie := getCookieFromJar(cookie.Session, cookies)
-	loginCookie := getCookieFromJar(cookie.Login, cookies)
+	state := loginResp.Location.Query().Get("state")
+	loginCookie := getCookieFromJar(cookie.LoginAttemptName(state), cookies)
 
 	assert.Nil(t, sessionCookie)
 	assert.NotNil(t, loginCookie)
@@ -529,7 +530,8 @@ func localLogin(t *testing.T, rpClient *http.Client, idp *mock.IdentityProvider)
 
 	cookies := rpClient.Jar.Cookies(loginURL)
 	sessionCookie := getCookieFromJar(cookie.Session, cookies)
-	loginCookie := getCookieFromJar(cookie.Login, cookies)
+	state := resp.Location.Query().Get("state")
+	loginCookie := getCookieFromJar(cookie.LoginAttemptName(state), cookies)
 
 	assert.Nil(t, sessionCookie)
 	assert.NotNil(t, loginCookie)
@@ -557,7 +559,8 @@ func callback(t *testing.T, rpClient *http.Client, authorizeResponse response) *
 
 	cookies := rpClient.Jar.Cookies(callbackURL)
 	sessionCookie := getCookieFromJar(cookie.Session, cookies)
-	loginCookie := getCookieFromJar(cookie.Login, cookies)
+	state := callbackURL.Query().Get("state")
+	loginCookie := getCookieFromJar(cookie.LoginAttemptName(state), cookies)
 
 	assert.NotNil(t, sessionCookie)
 	assert.Nil(t, loginCookie)

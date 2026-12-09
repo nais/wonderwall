@@ -12,7 +12,6 @@ import (
 	"github.com/nais/wonderwall/internal/crypto"
 	"github.com/nais/wonderwall/internal/o11y/otel"
 	"github.com/nais/wonderwall/internal/retry"
-	"github.com/nais/wonderwall/pkg/cookie"
 	mw "github.com/nais/wonderwall/pkg/middleware"
 	"github.com/nais/wonderwall/pkg/openid"
 	"github.com/nais/wonderwall/pkg/openid/acr"
@@ -84,7 +83,7 @@ func (c *Client) newAuthorizationCodeParams(r *http.Request) (openid.Authorizati
 		return req, fmt.Errorf("creating nonce: %w", err)
 	}
 
-	state, err := crypto.Text(32)
+	state, err := crypto.Text(openid.StateBytes)
 	if err != nil {
 		return req, fmt.Errorf("creating state: %w", err)
 	}
@@ -158,19 +157,6 @@ func (c *Client) makeAuthCodeURL(params openid.RequestParams) string {
 	}
 	sb.WriteString(params.URLValues().Encode())
 	return sb.String()
-}
-
-func (l *Login) SetCookie(w http.ResponseWriter, opts cookie.Options, crypter crypto.Crypter, canonicalRedirect string) error {
-	l.Cookie.Referer = canonicalRedirect
-
-	loginCookieJson, err := json.Marshal(l.Cookie)
-	if err != nil {
-		return fmt.Errorf("marshalling login cookie: %w", err)
-	}
-
-	value := string(loginCookieJson)
-
-	return cookie.EncryptAndSet(w, cookie.Login, value, opts, crypter)
 }
 
 func (l *Login) LogFields(fields log.Fields) log.Fields {

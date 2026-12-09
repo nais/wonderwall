@@ -1,17 +1,20 @@
 package cookie
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/nais/wonderwall/internal/crypto"
 )
 
 const (
-	DefaultPrefix = "io.nais.wonderwall"
+	DefaultPrefix           = "io.nais.wonderwall"
+	loginAttemptSuffixBytes = 8
 )
 
 var (
@@ -147,6 +150,22 @@ func withPrefix(prefix, s string) string {
 
 func login(prefix string) string {
 	return withPrefix(prefix, "callback")
+}
+
+func loginAttemptPrefix() string {
+	return Login + "."
+}
+
+// LoginAttemptName returns the cookie name for the login attempt with the given state.
+func LoginAttemptName(state string) string {
+	digest := sha256.Sum256([]byte(state))
+	return loginAttemptPrefix() + base64.RawURLEncoding.EncodeToString(digest[:loginAttemptSuffixBytes])
+}
+
+// IsLoginAttempt reports whether name is a per-attempt login cookie name.
+func IsLoginAttempt(name string) bool {
+	suffix, ok := strings.CutPrefix(name, loginAttemptPrefix())
+	return ok && len(suffix) == base64.RawURLEncoding.EncodedLen(loginAttemptSuffixBytes)
 }
 
 func loginCount(prefix string) string {

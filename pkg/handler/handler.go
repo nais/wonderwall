@@ -145,11 +145,17 @@ func (s *Standalone) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fields := login.LogFields(log.Fields{
-		"redirect_after_login": canonicalRedirect,
-	})
+	// Prepare the login cookie before the prompt handling below can delete the
+	// user's session.
+	loginCookie, storedRedirect, fallback, err := s.encryptLoginCookie(r, login.Cookie, canonicalRedirect)
+	if err != nil {
+		s.InternalError(w, r, fmt.Errorf("login: preparing cookie: %w", err))
+		return
+	}
+
+	fields := login.LogFields(log.Fields{"redirect_after_login": storedRedirect})
+	span.SetAttributes(attribute.String("login.redirect_after", storedRedirect))
 	logger := mw.LogEntryFrom(r).WithFields(fields)
-	span.SetAttributes(attribute.String("login.redirect_after", canonicalRedirect))
 
 	if prompt := login.Prompt; prompt != "" {
 		logger.Infof("login: prompt='%s'; clearing local session...", prompt)
@@ -177,11 +183,25 @@ func (s *Standalone) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	opts := s.GetCookieOptions(r).WithSameSite(http.SameSiteLaxMode)
-	err = login.SetCookie(w, opts, s.Crypter, canonicalRedirect)
-	if err != nil {
-		s.InternalError(w, r, fmt.Errorf("login: setting cookie: %w", err))
-		return
+	if evicted := loginCookie.Set(w, r, s.Crypter); evicted > 0 {
+		mw.LogEntryFrom(r).WithFields(log.Fields{
+			"event":                  "login_attempts_evicted",
+			"login_attempts_evicted": evicted,
+		}).Info("login: evicted pending attempts to fit the login cookie budget")
+		span.SetAttributes(attribute.Int("login.attempts_evicted", evicted))
+	}
+
+	if fallback != redirectUnchanged {
+		logger.WithFields(log.Fields{
+			"event":                   "login_redirect_shortened",
+			"login_redirect_bytes":    len(canonicalRedirect),
+			"login_redirect_fallback": string(fallback),
+		}).Warn("login: redirect shortened to fit the login cookie")
+		span.SetAttributes(
+			attribute.Bool("login.redirect_shortened", true),
+			attribute.Int("login.redirect_bytes", len(canonicalRedirect)),
+			attribute.String("login.redirect_fallback", string(fallback)),
+		)
 	}
 
 	logger.Info("login: redirecting to identity provider")
@@ -249,14 +269,21 @@ func (s *Standalone) LoginCallback(w http.ResponseWriter, r *http.Request) {
 	opts := s.GetCookieOptions(r)
 	logger := mw.LogEntryFrom(r)
 
-	// unconditionally clear login cookies
-	cookie.Clear(w, cookie.Login, opts.WithSameSite(http.SameSiteLaxMode))
-
 	loginCookie, err := openid.GetLoginCookie(r, s.Crypter)
 	if err != nil {
+		if errors.Is(err, openid.ErrLoginCookieStateMismatch) {
+			span.SetAttributes(attribute.Bool("login.state_mismatch", true))
+		}
 		msg := "callback: fetching login cookie (user might have blocked all cookies, or the callback route was accessed before the login route)"
 		s.Unauthorized(w, r, fmt.Errorf("%s: %w", msg, err))
 		return
+	}
+
+	// Clear only the matched cookie so other pending attempts stay usable.
+	if loginCookie.IsAttempt() {
+		loginCookie.Clear(w, s.loginAttemptCookieOptions(r))
+	} else {
+		loginCookie.Clear(w, s.legacyLoginCookieOptions(r))
 	}
 
 	tokens, err := s.Client.LoginCallback(r, loginCookie)
