@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -29,9 +30,9 @@ func (s *Standalone) applyLoginRateLimit(w http.ResponseWriter, r *http.Request,
 	span := trace.SpanFromContext(r.Context())
 	span.SetAttributes(attribute.Bool("login.rate_limited", false))
 
-	// skip user agents without existing sessions
-	sess, _ := s.SessionManager.Get(r)
-	if sess == nil {
+	// An inactive session still has a stored record, but requires reauthentication.
+	sess, err := s.SessionManager.Get(r)
+	if sess == nil || errors.Is(err, session.ErrInactive) {
 		return nil
 	}
 
