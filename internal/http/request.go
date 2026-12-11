@@ -53,6 +53,7 @@ func Accepts(r *http.Request, accepted ...string) bool {
 func Attributes(r *http.Request) map[string]any {
 	return map[string]any{
 		"request.cookies":         nonEmptyRequestCookies(r),
+		"request.login_attempts":  loginAttemptCount(r),
 		"request.host":            r.Host,
 		"request.is_navigational": IsNavigationRequest(r),
 		"request.method":          r.Method,
@@ -78,6 +79,17 @@ func nonEmptyRequestCookies(r *http.Request) string {
 	}
 
 	return strings.Join(result, ", ")
+}
+
+func loginAttemptCount(r *http.Request) int {
+	count := 0
+	for _, c := range r.Cookies() {
+		if cookie.IsLoginAttempt(c.Name) && len(c.Value) > 0 {
+			count++
+		}
+	}
+
+	return count
 }
 
 func isRelevantCookie(name string) bool {

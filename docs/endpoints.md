@@ -51,6 +51,10 @@ Redirect the user here to initiate the OpenID Connect Authorization Code flow.
 
 The user will be sent to the identity provider for authentication, and then back to the `/oauth2/callback` endpoint.
 
+Each login attempt gets its own short-lived cookie, so logins started in several tabs at once can all complete. A browser holds a limited number of pending logins; if many are started without being completed, the oldest are discarded and those tabs must start over.
+
+If the `redirect` target is very long, Wonderwall may drop its query string and fragment, or fall back to the default redirect.
+
 Following this, the user will be redirected using the following priority:
 
 1. To the URL provided in the `redirect` query parameter in the initial login-request.
