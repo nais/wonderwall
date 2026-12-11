@@ -42,6 +42,12 @@ type LoginCookie struct {
 	ExpiresAtMillis int64  `json:"expires_at_millis,omitempty"`
 }
 
+// EncryptedLoginCookie is a login cookie that is ready to be written.
+type EncryptedLoginCookie struct {
+	cookie *cookie.Cookie
+	opts   cookie.Options
+}
+
 type LogoutCookie struct {
 	State      string `json:"state"`
 	RedirectTo string `json:"redirect_to"`
@@ -63,12 +69,6 @@ func (l *LoginCookie) cookieName() string {
 // Clear removes this cookie. The options must match those used to set it.
 func (l *LoginCookie) Clear(w http.ResponseWriter, opts cookie.Options) {
 	cookie.Clear(w, l.cookieName(), opts)
-}
-
-// EncryptedLoginCookie is a login cookie that is ready to be written.
-type EncryptedLoginCookie struct {
-	cookie *cookie.Cookie
-	opts   cookie.Options
 }
 
 // Encrypt uses a value receiver so setting the expiry leaves the caller's copy unchanged.
@@ -102,6 +102,53 @@ func (e *EncryptedLoginCookie) Set(w http.ResponseWriter, r *http.Request, crypt
 	evicted := evictLoginAttempts(w, r, crypter, e.opts, remainingBytes)
 	cookie.Set(w, e.cookie)
 	return evicted
+}
+
+// GetLoginCookie returns the login cookie matching the callback's state.
+func GetLoginCookie(r *http.Request, crypter crypto.Crypter) (*LoginCookie, error) {
+	states := r.URL.Query()["state"]
+	if len(states) != 1 {
+		return nil, errors.New("missing or repeated callback state")
+	}
+	state := states[0]
+	if decoded, err := base64.RawURLEncoding.Strict().DecodeString(state); err != nil || len(decoded) != StateBytes {
+		return nil, errors.New("invalid callback state")
+	}
+
+	c, perAttempt, err := lookupLoginCookie(r, state)
+	if err != nil {
+		return nil, fmt.Errorf("no matching login cookie: %w", err)
+	}
+
+	login, err := decryptLoginCookie(c.Cookie, crypter)
+	if err != nil {
+		return nil, err
+	}
+	if subtle.ConstantTimeCompare([]byte(login.State), []byte(state)) != 1 {
+		return nil, ErrLoginCookieStateMismatch
+	}
+	if perAttempt != login.IsAttempt() {
+		return nil, errors.New("login cookie format does not match its name")
+	}
+	if perAttempt && login.ExpiresAtMillis <= time.Now().UnixMilli() {
+		return nil, errors.New("login attempt expired")
+	}
+	return login, nil
+}
+
+func GetLogoutCookie(r *http.Request, crypter crypto.Crypter) (*LogoutCookie, error) {
+	logoutCookieJson, err := cookie.GetDecrypted(r, cookie.Logout, crypter)
+	if err != nil {
+		return nil, err
+	}
+
+	var logoutCookie LogoutCookie
+	err = json.Unmarshal([]byte(logoutCookieJson), &logoutCookie)
+	if err != nil {
+		return nil, fmt.Errorf("unmarshalling: %w", err)
+	}
+
+	return &logoutCookie, nil
 }
 
 // evictLoginAttempts clears pending attempts, invalid and oldest first, until
@@ -150,38 +197,6 @@ func cookieHeaderBytes(c *http.Cookie) int {
 	return len("; ") + len(c.Name) + len("=") + len(c.Value)
 }
 
-// GetLoginCookie returns the login cookie matching the callback's state.
-func GetLoginCookie(r *http.Request, crypter crypto.Crypter) (*LoginCookie, error) {
-	states := r.URL.Query()["state"]
-	if len(states) != 1 {
-		return nil, errors.New("missing or repeated callback state")
-	}
-	state := states[0]
-	if decoded, err := base64.RawURLEncoding.Strict().DecodeString(state); err != nil || len(decoded) != StateBytes {
-		return nil, errors.New("invalid callback state")
-	}
-
-	c, perAttempt, err := lookupLoginCookie(r, state)
-	if err != nil {
-		return nil, fmt.Errorf("no matching login cookie: %w", err)
-	}
-
-	login, err := decryptLoginCookie(c.Cookie, crypter)
-	if err != nil {
-		return nil, err
-	}
-	if subtle.ConstantTimeCompare([]byte(login.State), []byte(state)) != 1 {
-		return nil, ErrLoginCookieStateMismatch
-	}
-	if perAttempt != login.IsAttempt() {
-		return nil, errors.New("login cookie format does not match its name")
-	}
-	if perAttempt && login.ExpiresAtMillis <= time.Now().UnixMilli() {
-		return nil, errors.New("login attempt expired")
-	}
-	return login, nil
-}
-
 // lookupLoginCookie returns the attempt's own cookie, or else the legacy
 // shared cookie.
 // TODO: remove the legacy fallback in the next release; it only serves logins
@@ -207,19 +222,4 @@ func decryptLoginCookie(c *http.Cookie, crypter crypto.Crypter) (*LoginCookie, e
 		return nil, fmt.Errorf("unmarshalling: %w", err)
 	}
 	return &login, nil
-}
-
-func GetLogoutCookie(r *http.Request, crypter crypto.Crypter) (*LogoutCookie, error) {
-	logoutCookieJson, err := cookie.GetDecrypted(r, cookie.Logout, crypter)
-	if err != nil {
-		return nil, err
-	}
-
-	var logoutCookie LogoutCookie
-	err = json.Unmarshal([]byte(logoutCookieJson), &logoutCookie)
-	if err != nil {
-		return nil, fmt.Errorf("unmarshalling: %w", err)
-	}
-
-	return &logoutCookie, nil
 }
