@@ -3,7 +3,6 @@ package handler
 import (
 	"errors"
 	"net/http"
-	urllib "net/url"
 	"strings"
 
 	"github.com/nais/wonderwall/pkg/cookie"
@@ -12,14 +11,20 @@ import (
 	"github.com/nais/wonderwall/pkg/url"
 )
 
-// redirectFallback names how a redirect was shortened to fit the login cookie.
-type redirectFallback string
+// redirectStatus names how a redirect was changed to fit the login cookie.
+type redirectStatus string
 
 const (
-	redirectUnchanged     redirectFallback = ""
-	redirectQueryRemoved  redirectFallback = "query_removed"
-	redirectDefaultTarget redirectFallback = "default_redirect"
+	redirectUnchanged     redirectStatus = "unchanged"
+	redirectQueryRemoved  redirectStatus = "query_removed"
+	redirectDefaultTarget redirectStatus = "default_redirect"
 )
+
+type preparedLoginCookie struct {
+	cookie         *openid.EncryptedLoginCookie
+	redirect       string
+	redirectStatus redirectStatus
+}
 
 func (s *Standalone) loginAttemptCookieOptions(r *http.Request) cookie.Options {
 	// Login needs the cookies to evict old attempts, and the callback to complete
@@ -37,37 +42,40 @@ func (s *Standalone) legacyLoginCookieOptions(r *http.Request) cookie.Options {
 	return s.GetCookieOptions(r).WithSameSite(http.SameSiteLaxMode)
 }
 
-// encryptLoginCookie prepares the login cookie. If the redirect makes the
-// cookie too large, it drops the query and fragment, then falls back to the
-// default redirect. It returns the redirect stored and the fallback used.
-func (s *Standalone) encryptLoginCookie(r *http.Request, loginCookie openid.LoginCookie, redirect string) (*openid.EncryptedLoginCookie, string, redirectFallback, error) {
+// prepareLoginCookie encrypts the login cookie with the given redirect. If the
+// cookie is too large, it retries without the redirect's query and fragment,
+// and finally with the default redirect.
+func (s *Standalone) prepareLoginCookie(r *http.Request, loginCookie openid.LoginCookie, redirect string) (preparedLoginCookie, error) {
 	opts := s.loginAttemptCookieOptions(r)
 
-	encrypt := func(redirect string) (*openid.EncryptedLoginCookie, error) {
+	// loginCookie is a copy, so setting Referer does not affect the caller.
+	encrypt := func(redirect string, status redirectStatus) (preparedLoginCookie, error) {
 		loginCookie.Referer = redirect
-		return loginCookie.Encrypt(opts, s.Crypter)
+		encrypted, err := loginCookie.Encrypt(opts, s.Crypter)
+		if err != nil {
+			return preparedLoginCookie{}, err
+		}
+		return preparedLoginCookie{cookie: encrypted, redirect: redirect, redirectStatus: status}, nil
 	}
 
-	encrypted, err := encrypt(redirect)
+	prepared, err := encrypt(redirect, redirectUnchanged)
+	if err == nil {
+		return prepared, nil
+	}
 	if !errors.Is(err, openid.ErrLoginCookieTooLarge) {
-		return encrypted, redirect, redirectUnchanged, err
+		return preparedLoginCookie{}, err
 	}
 
-	if u, parseErr := urllib.Parse(redirect); parseErr == nil && (u.RawQuery != "" || u.Fragment != "") {
-		u.RawQuery, u.ForceQuery, u.Fragment = "", false, ""
-		stripped := u.String()
-		cleaned := s.Redirect.Clean(r, stripped)
-		encrypted, err = encrypt(cleaned)
+	// Stripping can make a redirect invalid, e.g. "?q=1" becomes "".
+	if stripped, ok := url.StripQueryAndFragment(redirect); ok && s.Redirect.IsValidRedirect(r, stripped) {
+		prepared, err := encrypt(stripped, redirectQueryRemoved)
+		if err == nil {
+			return prepared, nil
+		}
 		if !errors.Is(err, openid.ErrLoginCookieTooLarge) {
-			// Clean replaces a redirect it rejects with the default target.
-			if cleaned != stripped {
-				return encrypted, cleaned, redirectDefaultTarget, err
-			}
-			return encrypted, cleaned, redirectQueryRemoved, err
+			return preparedLoginCookie{}, err
 		}
 	}
 
-	defaultRedirect := s.Redirect.Clean(r, "")
-	encrypted, err = encrypt(defaultRedirect)
-	return encrypted, defaultRedirect, redirectDefaultTarget, err
+	return encrypt(s.Redirect.Clean(r, ""), redirectDefaultTarget)
 }

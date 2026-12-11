@@ -10,6 +10,28 @@ import (
 	urlpkg "github.com/nais/wonderwall/pkg/url"
 )
 
+func TestStripQueryAndFragment(t *testing.T) {
+	for _, tt := range []struct {
+		input string
+		want  string
+		ok    bool
+	}{
+		{"https://example.com/a%2Fb?q=1#section", "https://example.com/a%2Fb", true},
+		{"/path?q=1", "/path", true},
+		{"/path?#section", "/path", true},
+		{"?q=1", "", true},
+		{"/path", "", false},
+		{"/path?", "", false},
+		{"/%xx?q=1", "", false},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			stripped, ok := urlpkg.StripQueryAndFragment(tt.input)
+			assert.Equal(t, tt.ok, ok)
+			assert.Equal(t, tt.want, stripped)
+		})
+	}
+}
+
 func TestLogin(t *testing.T) {
 	for _, test := range []struct {
 		name           string

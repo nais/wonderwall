@@ -145,14 +145,14 @@ func (s *Standalone) Login(w http.ResponseWriter, r *http.Request) {
 
 	// Prepare the login cookie before the prompt handling below can delete the
 	// user's session.
-	loginCookie, storedRedirect, fallback, err := s.encryptLoginCookie(r, login.Cookie, canonicalRedirect)
+	prepared, err := s.prepareLoginCookie(r, login.Cookie, canonicalRedirect)
 	if err != nil {
 		s.InternalError(w, r, fmt.Errorf("login: preparing cookie: %w", err))
 		return
 	}
 
-	fields := login.LogFields(log.Fields{"redirect_after_login": storedRedirect})
-	span.SetAttributes(attribute.String("login.redirect_after", storedRedirect))
+	fields := login.LogFields(log.Fields{"redirect_after_login": prepared.redirect})
+	span.SetAttributes(attribute.String("login.redirect_after", prepared.redirect))
 	logger := mw.LogEntryFrom(r).WithFields(fields)
 
 	if prompt := login.Prompt; prompt != "" {
@@ -181,7 +181,7 @@ func (s *Standalone) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if evicted := loginCookie.Set(w, r, s.Crypter); evicted > 0 {
+	if evicted := prepared.cookie.Set(w, r, s.Crypter); evicted > 0 {
 		mw.LogEntryFrom(r).WithFields(log.Fields{
 			"event":                  "login_attempts_evicted",
 			"login_attempts_evicted": evicted,
@@ -189,7 +189,7 @@ func (s *Standalone) Login(w http.ResponseWriter, r *http.Request) {
 		span.SetAttributes(attribute.Int("login.attempts_evicted", evicted))
 	}
 
-	if fallback != redirectUnchanged {
+	if fallback := prepared.redirectStatus; fallback != redirectUnchanged {
 		logger.WithFields(log.Fields{
 			"event":                   "login_redirect_shortened",
 			"login_redirect_bytes":    len(canonicalRedirect),

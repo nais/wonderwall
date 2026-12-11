@@ -15,6 +15,17 @@ const (
 
 var ErrNoMatchingIngress = errors.New("request host does not match any configured ingresses")
 
+// StripQueryAndFragment removes the query and fragment from a URL string.
+// It returns "", false if parsing fails or both components are empty.
+func StripQueryAndFragment(target string) (string, bool) {
+	u, err := url.Parse(target)
+	if err != nil || (u.RawQuery == "" && u.Fragment == "") {
+		return "", false
+	}
+	u.RawQuery, u.ForceQuery, u.Fragment = "", false, ""
+	return u.String(), true
+}
+
 // Login constructs a URL string that points to the login path for the given target URL.
 // The given redirect string should point to the location to be redirected to after login.
 func Login(target *url.URL, redirect string) string {
