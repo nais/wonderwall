@@ -1,7 +1,6 @@
 package client
 
 import (
-	"fmt"
 	"net/http"
 
 	"github.com/nais/wonderwall/pkg/openid"
@@ -25,7 +24,7 @@ func NewLogoutCallback(c *Client, r *http.Request, cookie *openid.LogoutCookie, 
 }
 
 func (in *LogoutCallback) PostLogoutRedirectURI() string {
-	if in.cookie != nil && in.stateMismatchError() == nil && in.validator.IsValidRedirect(in.request, in.cookie.RedirectTo) {
+	if in.cookie != nil && in.stateMatches() && in.validator.IsValidRedirect(in.request, in.cookie.RedirectTo) {
 		return in.cookie.RedirectTo
 	}
 
@@ -42,10 +41,7 @@ func (in *LogoutCallback) PostLogoutRedirectURI() string {
 	return ingress.String()
 }
 
-func (in *LogoutCallback) stateMismatchError() error {
-	if in.cookie == nil {
-		return fmt.Errorf("logout cookie is nil")
-	}
-
-	return openid.StateMismatchError(in.request.URL.Query(), in.cookie.State)
+func (in *LogoutCallback) stateMatches() bool {
+	state, err := openid.ParseCallbackState(in.request.URL.Query())
+	return err == nil && openid.CallbackStateMatches(in.cookie.State, state)
 }

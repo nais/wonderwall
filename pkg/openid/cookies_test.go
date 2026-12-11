@@ -17,7 +17,7 @@ import (
 )
 
 func TestGetLoginCookie(t *testing.T) {
-	state, err := crypto.Text(32)
+	state, err := crypto.Text(openid.StateBytes)
 	require.NoError(t, err)
 	key := make([]byte, crypto.KeySize)
 	_, err = rand.Read(key)
@@ -54,7 +54,13 @@ func TestGetLoginCookie(t *testing.T) {
 			name:    "attempt under legacy name",
 			query:   validQuery,
 			cookies: []*http.Cookie{encrypt(cookie.Login, openid.LoginCookie{State: state, ExpiresAtMillis: now.Add(time.Minute).UnixMilli()})},
-			wantErr: "login cookie format does not match its name",
+			wantErr: "unexpected login cookie format",
+		},
+		{
+			name:    "legacy cookie under attempt name",
+			query:   validQuery,
+			cookies: []*http.Cookie{encrypt(cookie.LoginAttemptName(state), openid.LoginCookie{State: state})},
+			wantErr: "unexpected login cookie format",
 		},
 		{
 			name:    "repeated state",
