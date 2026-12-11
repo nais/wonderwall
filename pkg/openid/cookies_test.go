@@ -3,6 +3,7 @@ package openid_test
 import (
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +18,9 @@ import (
 )
 
 func TestGetLoginCookie(t *testing.T) {
-	state, err := crypto.Text(32)
+	state, err := crypto.Text(openid.StateBytes)
+	require.NoError(t, err)
+	receivedState, err := crypto.Text(openid.StateBytes)
 	require.NoError(t, err)
 	key := make([]byte, crypto.KeySize)
 	_, err = rand.Read(key)
@@ -42,7 +45,8 @@ func TestGetLoginCookie(t *testing.T) {
 		query   string
 		cookies []*http.Cookie
 		// wantErr is matched exactly when set; otherwise any error is accepted.
-		wantErr string
+		wantErr   string
+		wantCause error
 	}{
 		{
 			name:    "expired attempt",
@@ -54,7 +58,20 @@ func TestGetLoginCookie(t *testing.T) {
 			name:    "attempt under legacy name",
 			query:   validQuery,
 			cookies: []*http.Cookie{encrypt(cookie.Login, openid.LoginCookie{State: state, ExpiresAtMillis: now.Add(time.Minute).UnixMilli()})},
-			wantErr: "login cookie format does not match its name",
+			wantErr: "unexpected login cookie format",
+		},
+		{
+			name:    "legacy cookie under attempt name",
+			query:   validQuery,
+			cookies: []*http.Cookie{encrypt(cookie.LoginAttemptName(state), openid.LoginCookie{State: state})},
+			wantErr: "unexpected login cookie format",
+		},
+		{
+			name:      "legacy cookie state mismatch",
+			query:     "state=" + receivedState,
+			cookies:   []*http.Cookie{legacy},
+			wantErr:   fmt.Sprintf("state parameter mismatch (possible csrf): expected %q, got %q", cookie.LoginAttemptID(state), cookie.LoginAttemptID(receivedState)),
+			wantCause: openid.ErrLoginCookieStateMismatch,
 		},
 		{
 			name:    "repeated state",
@@ -84,6 +101,9 @@ func TestGetLoginCookie(t *testing.T) {
 				require.EqualError(t, err, tt.wantErr)
 			} else {
 				require.Error(t, err)
+			}
+			if tt.wantCause != nil {
+				require.ErrorIs(t, err, tt.wantCause)
 			}
 			require.Nil(t, login)
 		})

@@ -1,7 +1,9 @@
 package openid
 
 import (
-	"fmt"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
 	"maps"
 	"net/url"
 
@@ -181,16 +183,25 @@ func ParAuthorizationRequestParams(clientID, requestUri string) RequestParams {
 	}
 }
 
-func StateMismatchError(queryParams url.Values, expectedState string) error {
-	actualState := queryParams.Get("state")
+// StateBytes is the number of random bytes in the generated callback state.
+const StateBytes = 32
 
-	if len(actualState) <= 0 {
-		return fmt.Errorf("missing state parameter in request (possible csrf)")
+// ParseCallbackState extracts the single, well-formed state from a callback query.
+func ParseCallbackState(query url.Values) (string, error) {
+	states := query["state"]
+	if len(states) != 1 {
+		return "", errors.New("missing or repeated callback state")
 	}
 
-	if expectedState != actualState {
-		return fmt.Errorf("state parameter mismatch (possible csrf): expected %s, got %s", expectedState, actualState)
+	state := states[0]
+	if decoded, err := base64.RawURLEncoding.Strict().DecodeString(state); err != nil || len(decoded) != StateBytes {
+		return "", errors.New("invalid callback state")
 	}
 
-	return nil
+	return state, nil
+}
+
+// CallbackStateMatches compares the parsed callback state with the cookie's state.
+func CallbackStateMatches(expected, received string) bool {
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(received)) == 1
 }
