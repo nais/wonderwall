@@ -40,15 +40,39 @@ func TestLoginAttempts_OverlappingLoginsComplete(t *testing.T) {
 		t.Run(order.name, func(t *testing.T) {
 			idp := newLoginAttemptsIDP(t)
 			client := idp.RelyingPartyClient()
+			logger := log.StandardLogger()
+			previousHooks := logger.ReplaceHooks(make(log.LevelHooks))
+			t.Cleanup(func() { logger.ReplaceHooks(previousHooks) })
+			hook := logtest.NewLocal(logger)
 
 			authorize := map[string]response{
 				targetA: beginLogin(t, client, idp, targetA),
 				targetB: beginLogin(t, client, idp, targetB),
 			}
+			attemptIDs := make(map[string]string, len(authorize))
+			for target, resp := range authorize {
+				state := resp.Location.Query().Get("state")
+				jar := client.Jar.Cookies(jarURL(t, idp, "/oauth2/callback"))
+				attemptCookie := getCookieFromJar(cookie.LoginAttemptName(state), jar)
+				require.NotNil(t, attemptCookie)
+				attemptIDs[target] = strings.TrimPrefix(attemptCookie.Name, cookie.Login+".")
+			}
+			require.NotEqual(t, attemptIDs[targetA], attemptIDs[targetB])
 
 			for _, target := range order.complete {
 				completeLogin(t, client, idp, authorize[target], target)
 			}
+			var started, completed []any
+			for _, entry := range hook.AllEntries() {
+				switch entry.Message {
+				case "login: redirecting to identity provider":
+					started = append(started, entry.Data["login_attempt_id"])
+				case "callback: successful login":
+					completed = append(completed, entry.Data["login_attempt_id"])
+				}
+			}
+			assert.Equal(t, []any{attemptIDs[targetA], attemptIDs[targetB]}, started)
+			assert.Equal(t, []any{attemptIDs[order.complete[0]], attemptIDs[order.complete[1]]}, completed)
 
 			sess := sessionInfo(t, idp, client)
 			assert.Equal(t, http.StatusOK, sess.StatusCode)

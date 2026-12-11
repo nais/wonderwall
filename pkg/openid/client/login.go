@@ -44,7 +44,6 @@ func (c *Client) Login(r *http.Request) (*Login, error) {
 	}
 
 	span := trace.SpanFromContext(r.Context())
-	span.SetAttributes(attribute.String("login.state", request.State))
 	if request.UILocales != "" {
 		span.SetAttributes(attribute.String("login.locale", request.UILocales))
 	}

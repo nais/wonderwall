@@ -117,7 +117,9 @@ func GetLoginCookie(r *http.Request, crypter crypto.Crypter) (*LoginCookie, erro
 	}
 
 	if !CallbackStateMatches(login.State, state) {
-		return nil, ErrLoginCookieStateMismatch
+		expected := cookie.LoginAttemptID(login.State)
+		got := cookie.LoginAttemptID(state)
+		return nil, fmt.Errorf("%w: expected %q, got %q", ErrLoginCookieStateMismatch, expected, got)
 	}
 
 	if perAttempt != login.IsAttempt() {

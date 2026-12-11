@@ -151,13 +151,16 @@ func (s *Standalone) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	attemptID := cookie.LoginAttemptID(login.State)
 	fields := login.LogFields(log.Fields{
+		"login_attempt_id":      attemptID,
 		"redirect_after_login":  prepared.redirect,
 		"login_redirect_bytes":  len(canonicalRedirect),
 		"login_redirect_status": string(prepared.redirectStatus),
 	})
 	logger := mw.LogEntryFrom(r).WithFields(fields)
 	span.SetAttributes(
+		attribute.String("login.attempt_id", attemptID),
 		attribute.String("login.redirect_after", prepared.redirect),
 		attribute.Int("login.redirect_bytes", len(canonicalRedirect)),
 		attribute.String("login.redirect_status", string(prepared.redirectStatus)),
@@ -248,12 +251,14 @@ func (s *Standalone) LoginCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	redirect := s.Redirect.Clean(r, loginCookie.Referer)
+	attemptID := cookie.LoginAttemptID(loginCookie.State)
 	fields := log.Fields{
-		"redirect_to": redirect,
-		"sid":         sess.ExternalSessionID(),
+		"login_attempt_id": attemptID,
+		"redirect_to":      redirect,
+		"sid":              sess.ExternalSessionID(),
 	}
 	span.SetAttributes(attribute.String("login.redirect_to", redirect))
-	span.SetAttributes(attribute.String("login.state", loginCookie.State))
+	span.SetAttributes(attribute.String("login.attempt_id", attemptID))
 
 	if acr := tokens.IDToken.Acr(); acr != "" {
 		fields["acr"] = acr
