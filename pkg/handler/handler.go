@@ -210,33 +210,28 @@ func (s *Standalone) LoginCallback(w http.ResponseWriter, r *http.Request) {
 	opts := s.GetCookieOptions(r)
 	logger := mw.LogEntryFrom(r)
 
-	loginCookie, err := openid.GetLoginCookie(r, s.Crypter)
-	if err != nil {
-		if errors.Is(err, openid.ErrLoginCookieStateMismatch) {
-			span.SetAttributes(attribute.Bool("login.state_mismatch", true))
+	callback, err := s.Client.LoginCallback(r, s.Crypter)
+
+	// Clear only the matched cookie, even if the callback failed, so other
+	// pending attempts stay usable.
+	if callback != nil {
+		if callback.Cookie.IsAttempt() {
+			callback.Cookie.Clear(w, s.loginAttemptCookieOptions(r))
+		} else {
+			callback.Cookie.Clear(w, s.legacyLoginCookieOptions(r))
 		}
-		msg := "callback: fetching login cookie (user might have blocked all cookies, or the callback route was accessed before the login route)"
-		s.Unauthorized(w, r, fmt.Errorf("%s: %w", msg, err))
-		return
 	}
 
-	// Clear only the matched cookie so other pending attempts stay usable.
-	if loginCookie.IsAttempt() {
-		loginCookie.Clear(w, s.loginAttemptCookieOptions(r))
-	} else {
-		loginCookie.Clear(w, s.legacyLoginCookieOptions(r))
-	}
-
-	tokens, err := s.Client.LoginCallback(r, loginCookie)
 	if err != nil {
-		if errors.Is(err, openidclient.ErrCallbackInvalidState) || errors.Is(err, openidclient.ErrCallbackInvalidIssuer) {
+		if errors.Is(err, openidclient.ErrCallbackInvalidCookie) || errors.Is(err, openidclient.ErrCallbackInvalidIssuer) {
 			s.Unauthorized(w, r, err)
-			return
+		} else {
+			s.InternalError(w, r, err)
 		}
-
-		s.InternalError(w, r, err)
 		return
 	}
+
+	loginCookie, tokens := callback.Cookie, callback.Tokens
 
 	sessionLifetime := s.Config.Session.MaxLifetime
 

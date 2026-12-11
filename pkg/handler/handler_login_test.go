@@ -437,6 +437,25 @@ func TestLegacyLoginCookie_CompletesLogin(t *testing.T) {
 	completeLogin(t, client, idp, authorizeResp, "/after-login")
 }
 
+func TestLegacyLoginCookie_MismatchedStateKeepsCookie(t *testing.T) {
+	idp := newLoginAttemptsIDP(t)
+	client := idp.RelyingPartyClient()
+	authorizeResp := beginLogin(t, client, idp, "/after-login")
+	replaceWithLegacyCookie(t, client, idp, authorizeResp)
+
+	resp := getNavigational(t, client, idpErrorCallback(t, authorizeResp, url.Values{
+		"state": {unknownState},
+		"error": {"access_denied"},
+	}))
+	assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
+	require.NotNil(t, resp.Location)
+	assert.NotEqual(t, "/after-login", resp.Location.Query().Get("redirect"), "retry must not use the unmatched cookie's redirect")
+	jar := client.Jar.Cookies(jarURL(t, idp, "/oauth2/callback"))
+	assert.NotNil(t, getCookieFromJar(cookie.Login, jar))
+
+	completeLogin(t, client, idp, authorizeResp, "/after-login")
+}
+
 // replaceWithLegacyCookie swaps the login's per-attempt cookie for the
 // equivalent shared cookie that earlier releases write.
 func replaceWithLegacyCookie(t *testing.T, client *http.Client, idp *mock.IdentityProvider, authorizeResp response) {

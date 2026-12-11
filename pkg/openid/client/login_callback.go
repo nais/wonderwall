@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/nais/wonderwall/internal/crypto"
 	"github.com/nais/wonderwall/internal/o11y/otel"
 	"github.com/nais/wonderwall/pkg/openid"
 	"go.opentelemetry.io/otel/attribute"
@@ -15,41 +16,54 @@ import (
 var (
 	ErrCallbackIdentityProvider = errors.New("callback: identity provider error")
 	ErrCallbackInvalidCookie    = errors.New("callback: invalid cookie")
-	ErrCallbackInvalidState     = errors.New("callback: invalid state")
 	ErrCallbackInvalidIssuer    = errors.New("callback: invalid issuer")
 	ErrCallbackRedeemTokens     = errors.New("callback: redeeming tokens")
 )
 
-func (c *Client) LoginCallback(r *http.Request, cookie *openid.LoginCookie) (*openid.Tokens, error) {
+type LoginCallback struct {
+	Cookie *openid.LoginCookie
+	Tokens *openid.Tokens
+}
+
+// LoginCallback returns a result only when the callback matches a valid login
+// cookie. The caller must clear that cookie even on error. Tokens are only
+// present on success.
+func (c *Client) LoginCallback(r *http.Request, crypter crypto.Crypter) (*LoginCallback, error) {
 	span := trace.SpanFromContext(r.Context())
-	if cookie == nil {
-		return nil, fmt.Errorf("%w: %s", ErrCallbackInvalidCookie, "cookie is nil")
+	loginCookie, err := openid.GetLoginCookie(r, crypter)
+	if err != nil {
+		if errors.Is(err, openid.ErrLoginCookieStateMismatch) {
+			span.SetAttributes(attribute.Bool("login.state_mismatch", true))
+		}
+		return nil, fmt.Errorf("%w: %w", ErrCallbackInvalidCookie, err)
+	}
+
+	callback := &LoginCallback{
+		Cookie: loginCookie,
 	}
 
 	query := r.URL.Query()
-
 	if oauthError := query.Get("error"); len(oauthError) > 0 {
 		oauthErrorDescription := query.Get("error_description")
-		span.SetAttributes(attribute.String("login.oauth_error", oauthError), attribute.String("login.oauth_error_description", oauthErrorDescription))
-		return nil, fmt.Errorf("%w: %s: %s", ErrCallbackIdentityProvider, oauthError, oauthErrorDescription)
-	}
-
-	if err := openid.StateMismatchError(query, cookie.State); err != nil {
-		span.SetAttributes(attribute.Bool("login.state_mismatch", true))
-		return nil, fmt.Errorf("%w: %s", ErrCallbackInvalidState, err)
+		span.SetAttributes(
+			attribute.String("login.oauth_error", oauthError),
+			attribute.String("login.oauth_error_description", oauthErrorDescription),
+		)
+		return callback, fmt.Errorf("%w: %s: %s", ErrCallbackIdentityProvider, oauthError, oauthErrorDescription)
 	}
 
 	if err := c.authorizationServerIssuerIdentification(query.Get("iss")); err != nil {
 		span.SetAttributes(attribute.Bool("login.issuer_mismatch", true))
-		return nil, fmt.Errorf("%w: %s", ErrCallbackInvalidIssuer, err)
+		return callback, fmt.Errorf("%w: %s", ErrCallbackInvalidIssuer, err)
 	}
 
-	tokens, err := c.redeemTokens(r.Context(), query.Get("code"), cookie)
+	tokens, err := c.redeemTokens(r.Context(), query.Get("code"), loginCookie)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrCallbackRedeemTokens, err)
+		return callback, fmt.Errorf("%w: %s", ErrCallbackRedeemTokens, err)
 	}
 
-	return tokens, nil
+	callback.Tokens = tokens
+	return callback, nil
 }
 
 // Verify iss parameter if provider supports RFC 9207 - OAuth 2.0 Authorization Server Issuer Identification
