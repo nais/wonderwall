@@ -214,19 +214,23 @@ func (s *Standalone) LoginCallback(w http.ResponseWriter, r *http.Request) {
 	logger := mw.LogEntryFrom(r)
 
 	callback, err := s.Client.LoginCallback(r, s.Crypter)
-
-	// Clear only the matched cookie, even if the callback failed, so other
-	// pending attempts stay usable.
-	if callback != nil {
-		if callback.Cookie.IsAttempt() {
-			callback.Cookie.Clear(w, s.loginAttemptCookieOptions(r))
-		} else {
-			callback.Cookie.Clear(w, s.legacyLoginCookieOptions(r))
-		}
+	if err != nil {
+		s.Unauthorized(w, r, err)
+		return
 	}
 
+	// Clear only the matched cookie, even if the exchange fails, so other
+	// pending attempts stay usable.
+	loginCookie := callback.Cookie
+	if loginCookie.IsAttempt() {
+		loginCookie.Clear(w, s.loginAttemptCookieOptions(r))
+	} else {
+		loginCookie.Clear(w, s.legacyLoginCookieOptions(r))
+	}
+
+	tokens, err := callback.Exchange(r.Context())
 	if err != nil {
-		if errors.Is(err, openidclient.ErrCallbackInvalidCookie) || errors.Is(err, openidclient.ErrCallbackInvalidIssuer) {
+		if errors.Is(err, openidclient.ErrCallbackInvalidIssuer) {
 			s.Unauthorized(w, r, err)
 		} else {
 			s.InternalError(w, r, err)
@@ -234,10 +238,7 @@ func (s *Standalone) LoginCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	loginCookie, tokens := callback.Cookie, callback.Tokens
-
 	sessionLifetime := s.Config.Session.MaxLifetime
-
 	sess, err := s.SessionManager.Create(r, tokens, sessionLifetime)
 	if err != nil {
 		s.InternalError(w, r, fmt.Errorf("callback: creating session: %w", err))

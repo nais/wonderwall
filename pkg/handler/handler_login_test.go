@@ -113,7 +113,7 @@ func TestLoginAttempts_UnmatchedCallbackKeepsPendingAttempts(t *testing.T) {
 			require.NotEmpty(t, stateB)
 
 			// The error handler auto-retries with a 307 redirect back to login; no session is created.
-			resp := getNavigational(t, client, idpErrorCallback(t, authorizeA, test.query))
+			resp := getNavigational(t, client, callbackWithQuery(t, authorizeA, test.query))
 			assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
 
 			sess := sessionInfo(t, idp, client)
@@ -133,31 +133,38 @@ func TestLoginAttempts_UnmatchedCallbackKeepsPendingAttempts(t *testing.T) {
 	}
 }
 
-func TestLoginAttempts_IdPErrorConsumesOnlyMatchedAttempt(t *testing.T) {
-	idp := newLoginAttemptsIDP(t)
-	client := idp.RelyingPartyClient()
+func TestLoginAttempts_FailedExchangeConsumesOnlyMatchedAttempt(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		query url.Values
+	}{
+		{name: "provider error", query: url.Values{"error": {"access_denied"}}},
+		{name: "invalid code", query: url.Values{"code": {"unknown-code"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			idp := newLoginAttemptsIDP(t)
+			client := idp.RelyingPartyClient()
 
-	authorizeA := beginLogin(t, client, idp, "/app-a")
-	authorizeB := beginLogin(t, client, idp, "/app-b")
+			authorizeA := beginLogin(t, client, idp, "/app-a")
+			authorizeB := beginLogin(t, client, idp, "/app-b")
 
-	stateA := authorizeA.Location.Query().Get("state")
-	stateB := authorizeB.Location.Query().Get("state")
-	require.NotEmpty(t, stateA)
+			stateA := authorizeA.Location.Query().Get("state")
+			stateB := authorizeB.Location.Query().Get("state")
+			require.NotEmpty(t, stateA)
+			tt.query.Set("state", stateA)
 
-	errResp := getNavigational(t, client, idpErrorCallback(t, authorizeA, url.Values{
-		"error": {"access_denied"},
-		"state": {stateA},
-	}))
-	assert.Equal(t, http.StatusTemporaryRedirect, errResp.StatusCode)
-	require.NotNil(t, errResp.Location)
-	assert.Equal(t, "/app-a", errResp.Location.Query().Get("redirect"), "retry must use the matched attempt's redirect")
+			errResp := getNavigational(t, client, callbackWithQuery(t, authorizeA, tt.query))
+			assert.Equal(t, http.StatusTemporaryRedirect, errResp.StatusCode)
+			require.NotNil(t, errResp.Location)
+			assert.Equal(t, "/app-a", errResp.Location.Query().Get("redirect"), "retry must use the matched attempt's redirect")
 
-	// Only the matched attempt is consumed; the other pending attempt survives.
-	jar := client.Jar.Cookies(jarURL(t, idp, "/oauth2/callback"))
-	assert.Nil(t, getCookieFromJar(cookie.LoginAttemptName(stateA), jar))
-	assert.NotNil(t, getCookieFromJar(cookie.LoginAttemptName(stateB), jar))
+			jar := client.Jar.Cookies(jarURL(t, idp, "/oauth2/callback"))
+			assert.Nil(t, getCookieFromJar(cookie.LoginAttemptName(stateA), jar))
+			assert.NotNil(t, getCookieFromJar(cookie.LoginAttemptName(stateB), jar))
 
-	completeLogin(t, client, idp, authorizeB, "/app-b")
+			completeLogin(t, client, idp, authorizeB, "/app-b")
+		})
+	}
 }
 
 func TestLoginAttempts_CookieScope(t *testing.T) {
@@ -435,9 +442,7 @@ func findSetCookie(t *testing.T, headers http.Header, name string) *http.Cookie 
 	return nil
 }
 
-// idpErrorCallback reuses the callback location from the authorize response, replacing its query
-// with the identity provider error parameters.
-func idpErrorCallback(t *testing.T, authorizeResp response, query url.Values) string {
+func callbackWithQuery(t *testing.T, authorizeResp response, query url.Values) string {
 	t.Helper()
 
 	callbackURL, err := url.Parse(authorizeResp.Location.String())
@@ -467,7 +472,7 @@ func TestLegacyLoginCookie_MismatchedStateKeepsCookie(t *testing.T) {
 	authorizeResp := beginLogin(t, client, idp, "/after-login")
 	replaceWithLegacyCookie(t, client, idp, authorizeResp)
 
-	resp := getNavigational(t, client, idpErrorCallback(t, authorizeResp, url.Values{
+	resp := getNavigational(t, client, callbackWithQuery(t, authorizeResp, url.Values{
 		"state": {unknownState},
 		"error": {"access_denied"},
 	}))
