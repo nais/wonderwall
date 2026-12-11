@@ -151,9 +151,17 @@ func (s *Standalone) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fields := login.LogFields(log.Fields{"redirect_after_login": prepared.redirect})
-	span.SetAttributes(attribute.String("login.redirect_after", prepared.redirect))
+	fields := login.LogFields(log.Fields{
+		"redirect_after_login":  prepared.redirect,
+		"login_redirect_bytes":  len(canonicalRedirect),
+		"login_redirect_status": string(prepared.redirectStatus),
+	})
 	logger := mw.LogEntryFrom(r).WithFields(fields)
+	span.SetAttributes(
+		attribute.String("login.redirect_after", prepared.redirect),
+		attribute.Int("login.redirect_bytes", len(canonicalRedirect)),
+		attribute.String("login.redirect_status", string(prepared.redirectStatus)),
+	)
 
 	if prompt := login.Prompt; prompt != "" {
 		logger.Infof("login: prompt='%s'; clearing local session...", prompt)
@@ -161,8 +169,7 @@ func (s *Standalone) Login(w http.ResponseWriter, r *http.Request) {
 		sess, _ := s.SessionManager.Get(r)
 		if sess != nil {
 			if sid := sess.ExternalSessionID(); sid != "" {
-				fields["sid"] = sid
-				logger = logger.WithFields(fields)
+				logger = logger.WithField("sid", sid)
 			}
 
 			err := s.SessionManager.Delete(r.Context(), sess)
@@ -182,24 +189,13 @@ func (s *Standalone) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if evicted := prepared.cookie.Set(w, r, s.Crypter); evicted > 0 {
-		mw.LogEntryFrom(r).WithFields(log.Fields{
-			"event":                  "login_attempts_evicted",
-			"login_attempts_evicted": evicted,
-		}).Info("login: evicted pending attempts to fit the login cookie budget")
+		logger.WithField("login_attempts_evicted", evicted).
+			Info("login: evicted pending attempts to fit the login cookie budget")
 		span.SetAttributes(attribute.Int("login.attempts_evicted", evicted))
 	}
 
-	if fallback := prepared.redirectStatus; fallback != redirectUnchanged {
-		logger.WithFields(log.Fields{
-			"event":                   "login_redirect_shortened",
-			"login_redirect_bytes":    len(canonicalRedirect),
-			"login_redirect_fallback": string(fallback),
-		}).Warn("login: redirect shortened to fit the login cookie")
-		span.SetAttributes(
-			attribute.Bool("login.redirect_shortened", true),
-			attribute.Int("login.redirect_bytes", len(canonicalRedirect)),
-			attribute.String("login.redirect_fallback", string(fallback)),
-		)
+	if prepared.redirectStatus != redirectUnchanged {
+		logger.Warn("login: redirect shortened to fit the login cookie")
 	}
 
 	logger.Info("login: redirecting to identity provider")

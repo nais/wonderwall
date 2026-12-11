@@ -302,21 +302,17 @@ func TestLoginCookie_LongRedirects(t *testing.T) {
 	}
 }
 
-func TestLoginCookie_RedirectFallbackWarning(t *testing.T) {
+func TestLoginCookie_RedirectStatus(t *testing.T) {
 	for _, tt := range []struct {
 		redirect       string
 		storedRedirect string
-		fallback       string
+		status         string
 	}{
 		{"/app?q=" + strings.Repeat("a", 3500), "/app", "query_removed"},
 		{"/" + strings.Repeat("a", 3500), "/", "default_redirect"},
-		{"/app", "/app", ""},
+		{"/app", "/app", "unchanged"},
 	} {
-		name := tt.fallback
-		if name == "" {
-			name = "no_fallback"
-		}
-		t.Run(name, func(t *testing.T) {
+		t.Run(tt.status, func(t *testing.T) {
 			idp := newLoginAttemptsIDP(t)
 			logger, hook := logtest.NewNullLogger()
 			logs := middleware.Logger("test")
@@ -334,18 +330,16 @@ func TestLoginCookie_RedirectFallbackWarning(t *testing.T) {
 				}
 				if strings.HasPrefix(entry.Message, "login:") {
 					assert.Equal(t, tt.storedRedirect, entry.Data["redirect_after_login"], entry.Message)
+					assert.Equal(t, tt.status, entry.Data["login_redirect_status"], entry.Message)
+					assert.Equal(t, len(tt.redirect), entry.Data["login_redirect_bytes"], entry.Message)
 				}
 			}
-			if tt.fallback == "" {
+			if tt.status == "unchanged" {
 				assert.Empty(t, warnings)
 				return
 			}
 			require.Len(t, warnings, 1)
-			warning := warnings[0]
-			assert.Equal(t, "login: redirect shortened to fit the login cookie", warning.Message)
-			assert.Equal(t, "login_redirect_shortened", warning.Data["event"])
-			assert.Equal(t, tt.fallback, warning.Data["login_redirect_fallback"])
-			assert.Equal(t, len(tt.redirect), warning.Data["login_redirect_bytes"])
+			assert.Equal(t, "login: redirect shortened to fit the login cookie", warnings[0].Message)
 		})
 	}
 }
