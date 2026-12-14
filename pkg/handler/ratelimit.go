@@ -59,8 +59,7 @@ func (s *Standalone) applyLoginRateLimit(w http.ResponseWriter, r *http.Request,
 	}
 
 	attempts += 1
-	c = cookie.Make(cookie.LoginCount, strconv.Itoa(attempts), opts)
-	c.MaxAge = int(window.Seconds())
+	c = cookie.Make(cookie.LoginCount, strconv.Itoa(attempts), opts.WithMaxAge(window))
 	cookie.Set(w, c)
 	span.SetAttributes(attribute.Int("login.attempts", attempts))
 	return nil

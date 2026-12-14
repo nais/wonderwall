@@ -78,13 +78,12 @@ func (l LoginCookie) Encrypt(opts cookie.Options, crypter crypto.Crypter) (*Encr
 		return nil, fmt.Errorf("marshalling login cookie: %w", err)
 	}
 
+	opts = opts.WithMaxAge(loginAttemptLifetime)
 	c, err := cookie.Make(l.cookieName(), strings.TrimSuffix(payload.String(), "\n"), opts).Encrypt(crypter)
 	if err != nil {
 		return nil, err
 	}
 
-	// Max-Age, unlike Expires, does not depend on the browser's clock.
-	c.MaxAge = int(loginAttemptLifetime.Seconds())
 	if cookieHeaderBytes(c.Cookie) > loginAttemptCookieBudgetBytes {
 		return nil, ErrLoginCookieTooLarge
 	}

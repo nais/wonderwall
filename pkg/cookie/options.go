@@ -2,10 +2,12 @@ package cookie
 
 import (
 	"net/http"
+	"time"
 )
 
 type Options struct {
 	Domain   string
+	MaxAge   int // Same semantics as http.Cookie.MaxAge.
 	Path     string
 	SameSite http.SameSite
 	Secure   bool
@@ -20,6 +22,13 @@ func DefaultOptions() Options {
 
 func (o Options) WithDomain(domain string) Options {
 	o.Domain = domain
+	return o
+}
+
+// WithMaxAge sets a relative lifetime, independent of the browser's clock.
+// It truncates d to whole seconds and uses http.Cookie.MaxAge semantics.
+func (o Options) WithMaxAge(d time.Duration) Options {
+	o.MaxAge = int(d / time.Second)
 	return o
 }
 

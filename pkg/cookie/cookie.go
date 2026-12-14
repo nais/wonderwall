@@ -105,6 +105,7 @@ func Make(name, value string, opts Options) *Cookie {
 	// #nosec G124 -- the Secure and SameSite attributes are validated in config.Cookie.Validate
 	cookie := &http.Cookie{
 		HttpOnly: true,
+		MaxAge:   opts.MaxAge,
 		Name:     name,
 		Path:     "/",
 		SameSite: opts.SameSite,

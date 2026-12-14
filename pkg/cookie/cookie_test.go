@@ -39,6 +39,13 @@ func TestMakeWithDomain(t *testing.T) {
 	assert.Equal(t, ".some.domain", result.Domain)
 }
 
+func TestMakeWithMaxAge(t *testing.T) {
+	opts := cookie.DefaultOptions()
+	result := cookie.Make("some-cookie", "some-value", opts.WithMaxAge(15*time.Minute+500*time.Millisecond))
+	assert.Equal(t, 900, result.MaxAge)
+	assert.Zero(t, opts.MaxAge, "original options should be unchanged")
+}
+
 func TestMakeWithPath(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -70,7 +77,7 @@ func TestMakeWithPath(t *testing.T) {
 }
 
 func TestClear(t *testing.T) {
-	opts := cookie.DefaultOptions()
+	opts := cookie.DefaultOptions().WithMaxAge(15 * time.Minute)
 	name := "some-name"
 
 	writer := httptest.NewRecorder()
