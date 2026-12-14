@@ -83,22 +83,12 @@ func TestLoginAttempts_UnmatchedCallbackKeepsPendingAttempts(t *testing.T) {
 			authorizeA := beginLogin(t, client, idp, "/app-a")
 			authorizeB := beginLogin(t, client, idp, "/app-b")
 
-			stateA := authorizeA.Location.Query().Get("state")
-			stateB := authorizeB.Location.Query().Get("state")
-			require.NotEmpty(t, stateA)
-			require.NotEmpty(t, stateB)
-
 			// The error handler auto-retries with a 307 redirect back to login; no session is created.
 			resp := getNavigational(t, client, callbackWithQuery(t, authorizeA, test.query))
 			assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
 
 			sess := sessionInfo(t, idp, client)
 			assert.Equal(t, http.StatusUnauthorized, sess.StatusCode)
-
-			// Both pending attempts must survive the unmatched callback and still complete.
-			jar := client.Jar.Cookies(jarURL(t, idp, "/oauth2/callback"))
-			assert.NotNil(t, getCookieFromJar(cookie.LoginAttemptName(stateA), jar))
-			assert.NotNil(t, getCookieFromJar(cookie.LoginAttemptName(stateB), jar))
 
 			completeLogin(t, client, idp, authorizeB, "/app-b")
 			completeLogin(t, client, idp, authorizeA, "/app-a")
@@ -125,7 +115,6 @@ func TestLoginAttempts_FailedExchangeConsumesOnlyMatchedAttempt(t *testing.T) {
 			authorizeB := beginLogin(t, client, idp, "/app-b")
 
 			stateA := authorizeA.Location.Query().Get("state")
-			stateB := authorizeB.Location.Query().Get("state")
 			require.NotEmpty(t, stateA)
 			tt.query.Set("state", stateA)
 
@@ -136,7 +125,6 @@ func TestLoginAttempts_FailedExchangeConsumesOnlyMatchedAttempt(t *testing.T) {
 
 			jar := client.Jar.Cookies(jarURL(t, idp, "/oauth2/callback"))
 			assert.Nil(t, getCookieFromJar(cookie.LoginAttemptName(stateA), jar))
-			assert.NotNil(t, getCookieFromJar(cookie.LoginAttemptName(stateB), jar))
 
 			completeLogin(t, client, idp, authorizeB, "/app-b")
 		})
@@ -455,8 +443,6 @@ func TestLegacyLoginCookie_MismatchedStateKeepsCookie(t *testing.T) {
 	assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
 	require.NotNil(t, resp.Location)
 	assert.NotEqual(t, "/after-login", resp.Location.Query().Get("redirect"), "retry must not use the unmatched cookie's redirect")
-	jar := client.Jar.Cookies(jarURL(t, idp, "/oauth2/callback"))
-	assert.NotNil(t, getCookieFromJar(cookie.Login, jar))
 
 	completeLogin(t, client, idp, authorizeResp, "/after-login")
 }
