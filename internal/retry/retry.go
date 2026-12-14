@@ -40,8 +40,15 @@ func fibonacciBackoff(opts ...Option) retry.Backoff {
 		opt(f)
 	}
 
-	b := retry.NewFibonacci(f.base)
-	// beware: this starts a timer when invoked, on which the max duration is evaluated against
-	b = retry.WithMaxDuration(f.max, b)
-	return b
+	backoff := retry.NewFibonacci(f.base)
+	// Limit backoff waits without imposing a deadline on an in-flight call.
+	deadline := time.Now().Add(f.max)
+	return func(attempt uint64) (time.Duration, bool) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return 0, true
+		}
+		delay, stop := backoff(attempt)
+		return min(delay, remaining), stop
+	}
 }
