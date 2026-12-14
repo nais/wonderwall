@@ -3,8 +3,6 @@ package openid
 import (
 	"bytes"
 	"cmp"
-	"crypto/subtle"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,9 +14,6 @@ import (
 	"github.com/nais/wonderwall/internal/crypto"
 	"github.com/nais/wonderwall/pkg/cookie"
 )
-
-// StateBytes is the number of random bytes in the generated callback state.
-const StateBytes = 32
 
 const (
 	loginAttemptLifetime = 15 * time.Minute
@@ -106,13 +101,9 @@ func (e *EncryptedLoginCookie) Set(w http.ResponseWriter, r *http.Request, crypt
 
 // GetLoginCookie returns the login cookie matching the callback's state.
 func GetLoginCookie(r *http.Request, crypter crypto.Crypter) (*LoginCookie, error) {
-	states := r.URL.Query()["state"]
-	if len(states) != 1 {
-		return nil, errors.New("missing or repeated callback state")
-	}
-	state := states[0]
-	if decoded, err := base64.RawURLEncoding.Strict().DecodeString(state); err != nil || len(decoded) != StateBytes {
-		return nil, errors.New("invalid callback state")
+	state, err := ParseCallbackState(r.URL.Query())
+	if err != nil {
+		return nil, err
 	}
 
 	c, perAttempt, err := lookupLoginCookie(r, state)
@@ -124,15 +115,21 @@ func GetLoginCookie(r *http.Request, crypter crypto.Crypter) (*LoginCookie, erro
 	if err != nil {
 		return nil, err
 	}
-	if subtle.ConstantTimeCompare([]byte(login.State), []byte(state)) != 1 {
-		return nil, ErrLoginCookieStateMismatch
+
+	if !CallbackStateMatches(login.State, state) {
+		expected := cookie.LoginAttemptID(login.State)
+		got := cookie.LoginAttemptID(state)
+		return nil, fmt.Errorf("%w: expected %q, got %q", ErrLoginCookieStateMismatch, expected, got)
 	}
+
 	if perAttempt != login.IsAttempt() {
-		return nil, errors.New("login cookie format does not match its name")
+		return nil, errors.New("unexpected login cookie format")
 	}
+
 	if perAttempt && login.ExpiresAtMillis <= time.Now().UnixMilli() {
 		return nil, errors.New("login attempt expired")
 	}
+
 	return login, nil
 }
 

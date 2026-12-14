@@ -151,13 +151,16 @@ func (s *Standalone) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	attemptID := cookie.LoginAttemptID(login.State)
 	fields := login.LogFields(log.Fields{
+		"login_attempt_id":      attemptID,
 		"redirect_after_login":  prepared.redirect,
 		"login_redirect_bytes":  len(canonicalRedirect),
 		"login_redirect_status": string(prepared.redirectStatus),
 	})
 	logger := mw.LogEntryFrom(r).WithFields(fields)
 	span.SetAttributes(
+		attribute.String("login.attempt_id", attemptID),
 		attribute.String("login.redirect_after", prepared.redirect),
 		attribute.Int("login.redirect_bytes", len(canonicalRedirect)),
 		attribute.String("login.redirect_status", string(prepared.redirectStatus)),
@@ -210,36 +213,32 @@ func (s *Standalone) LoginCallback(w http.ResponseWriter, r *http.Request) {
 	opts := s.GetCookieOptions(r)
 	logger := mw.LogEntryFrom(r)
 
-	loginCookie, err := openid.GetLoginCookie(r, s.Crypter)
+	callback, err := s.Client.LoginCallback(r, s.Crypter)
 	if err != nil {
-		if errors.Is(err, openid.ErrLoginCookieStateMismatch) {
-			span.SetAttributes(attribute.Bool("login.state_mismatch", true))
-		}
-		msg := "callback: fetching login cookie (user might have blocked all cookies, or the callback route was accessed before the login route)"
-		s.Unauthorized(w, r, fmt.Errorf("%s: %w", msg, err))
+		s.Unauthorized(w, r, err)
 		return
 	}
 
-	// Clear only the matched cookie so other pending attempts stay usable.
+	// Clear only the matched cookie, even if the exchange fails, so other
+	// pending attempts stay usable.
+	loginCookie := callback.Cookie
 	if loginCookie.IsAttempt() {
 		loginCookie.Clear(w, s.loginAttemptCookieOptions(r))
 	} else {
 		loginCookie.Clear(w, s.legacyLoginCookieOptions(r))
 	}
 
-	tokens, err := s.Client.LoginCallback(r, loginCookie)
+	tokens, err := callback.Exchange(r.Context())
 	if err != nil {
-		if errors.Is(err, openidclient.ErrCallbackInvalidState) || errors.Is(err, openidclient.ErrCallbackInvalidIssuer) {
+		if errors.Is(err, openidclient.ErrCallbackInvalidIssuer) {
 			s.Unauthorized(w, r, err)
-			return
+		} else {
+			s.InternalError(w, r, err)
 		}
-
-		s.InternalError(w, r, err)
 		return
 	}
 
 	sessionLifetime := s.Config.Session.MaxLifetime
-
 	sess, err := s.SessionManager.Create(r, tokens, sessionLifetime)
 	if err != nil {
 		s.InternalError(w, r, fmt.Errorf("callback: creating session: %w", err))
@@ -253,12 +252,14 @@ func (s *Standalone) LoginCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	redirect := s.Redirect.Clean(r, loginCookie.Referer)
+	attemptID := cookie.LoginAttemptID(loginCookie.State)
 	fields := log.Fields{
-		"redirect_to": redirect,
-		"sid":         sess.ExternalSessionID(),
+		"login_attempt_id": attemptID,
+		"redirect_to":      redirect,
+		"sid":              sess.ExternalSessionID(),
 	}
 	span.SetAttributes(attribute.String("login.redirect_to", redirect))
-	span.SetAttributes(attribute.String("login.state", loginCookie.State))
+	span.SetAttributes(attribute.String("login.attempt_id", attemptID))
 
 	if acr := tokens.IDToken.Acr(); acr != "" {
 		fields["acr"] = acr

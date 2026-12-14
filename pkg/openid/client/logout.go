@@ -25,7 +25,7 @@ func NewLogout(c *Client, r *http.Request) (*Logout, error) {
 		return nil, fmt.Errorf("generating logout callback url: %w", err)
 	}
 
-	state, err := crypto.Text(32)
+	state, err := crypto.Text(openid.StateBytes)
 	if err != nil {
 		return nil, fmt.Errorf("generating state: %w", err)
 	}

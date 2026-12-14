@@ -158,8 +158,13 @@ func loginAttemptPrefix() string {
 
 // LoginAttemptName returns the cookie name for the login attempt with the given state.
 func LoginAttemptName(state string) string {
+	return loginAttemptPrefix() + LoginAttemptID(state)
+}
+
+// LoginAttemptID returns the per-attempt cookie suffix for log and trace correlation.
+func LoginAttemptID(state string) string {
 	digest := sha256.Sum256([]byte(state))
-	return loginAttemptPrefix() + base64.RawURLEncoding.EncodeToString(digest[:loginAttemptSuffixBytes])
+	return base64.RawURLEncoding.EncodeToString(digest[:loginAttemptSuffixBytes])
 }
 
 // IsLoginAttempt reports whether name is a per-attempt login cookie name.

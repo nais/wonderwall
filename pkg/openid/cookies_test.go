@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/nais/wonderwall/internal/crypto"
@@ -17,7 +18,7 @@ import (
 )
 
 func TestGetLoginCookie(t *testing.T) {
-	state, err := crypto.Text(32)
+	state, err := crypto.Text(openid.StateBytes)
 	require.NoError(t, err)
 	key := make([]byte, crypto.KeySize)
 	_, err = rand.Read(key)
@@ -54,7 +55,13 @@ func TestGetLoginCookie(t *testing.T) {
 			name:    "attempt under legacy name",
 			query:   validQuery,
 			cookies: []*http.Cookie{encrypt(cookie.Login, openid.LoginCookie{State: state, ExpiresAtMillis: now.Add(time.Minute).UnixMilli()})},
-			wantErr: "login cookie format does not match its name",
+			wantErr: "unexpected login cookie format",
+		},
+		{
+			name:    "legacy cookie under attempt name",
+			query:   validQuery,
+			cookies: []*http.Cookie{encrypt(cookie.LoginAttemptName(state), openid.LoginCookie{State: state})},
+			wantErr: "unexpected login cookie format",
 		},
 		{
 			name:    "repeated state",
@@ -88,4 +95,19 @@ func TestGetLoginCookie(t *testing.T) {
 			require.Nil(t, login)
 		})
 	}
+
+	t.Run("legacy cookie state mismatch", func(t *testing.T) {
+		receivedState, err := crypto.Text(openid.StateBytes)
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodGet, "/oauth2/callback?state="+receivedState, nil)
+		req.AddCookie(legacy)
+
+		login, err := openid.GetLoginCookie(req, crypter)
+		require.ErrorIs(t, err, openid.ErrLoginCookieStateMismatch)
+		assert.Nil(t, login)
+		assert.ErrorContains(t, err, cookie.LoginAttemptID(state))
+		assert.ErrorContains(t, err, cookie.LoginAttemptID(receivedState))
+		assert.NotContains(t, err.Error(), state)
+		assert.NotContains(t, err.Error(), receivedState)
+	})
 }
