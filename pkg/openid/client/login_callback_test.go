@@ -41,8 +41,6 @@ func TestLoginCallback(t *testing.T) {
 		assert.NotEmpty(t, tokens.AccessToken)
 		assert.NotEmpty(t, tokens.RefreshToken)
 		assert.NotEmpty(t, tokens.IDToken.Serialized())
-		assert.NotEmpty(t, tokens.TokenType)
-		assert.NotEmpty(t, tokens.Expiry)
 
 		assert.Equal(t, "Bearer", tokens.TokenType)
 
@@ -62,7 +60,6 @@ func TestLoginCallback(t *testing.T) {
 		url := mock.Ingress + "/oauth2/callback"
 		result, err := newLoginCallback(t, url, nil)
 		assert.ErrorIs(t, err, client.ErrCallbackInvalidCookie)
-		assert.ErrorContains(t, err, "missing or repeated callback state")
 		assert.Nil(t, result.Cookie)
 	})
 

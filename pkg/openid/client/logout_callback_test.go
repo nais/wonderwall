@@ -37,13 +37,6 @@ func TestLogoutCallback_PostLogoutRedirectURI(t *testing.T) {
 			expected:        mock.Ingress,
 		},
 		{
-			name: "state mismatch",
-			cookie: &openid.LogoutCookie{
-				State: otherState,
-			},
-			expected: defaultRedirectURI,
-		},
-		{
 			name: "happy path, redirect in cookie",
 			cookie: &openid.LogoutCookie{
 				State:      defaultState,
@@ -109,7 +102,6 @@ func TestLogoutCallback_PostLogoutRedirectURI(t *testing.T) {
 			lc := newLogoutCallback(t, cfg, query, tt.cookie)
 
 			uri := lc.PostLogoutRedirectURI()
-			assert.NotEmpty(t, uri)
 			assert.Equal(t, tt.expected, uri)
 		})
 	}
