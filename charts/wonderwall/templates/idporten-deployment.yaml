@@ -40,11 +40,8 @@ spec:
           preferredDuringSchedulingIgnoredDuringExecution:
             - podAffinityTerm:
                 labelSelector:
-                  matchExpressions:
-                    - key: "app.kubernetes.io/name"
-                      operator: In
-                      values:
-                        - "{{ include "wonderwall.name" . }}"
+                  matchLabels:
+                    {{- include "wonderwall.selectorLabelsIdporten" . | nindent 20 }}
                 topologyKey: kubernetes.io/hostname
               weight: 10
       containers:
