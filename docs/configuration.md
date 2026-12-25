@@ -172,6 +172,8 @@ List of paths or patterns to ignore when `auto-login` is enabled.
 
 The paths must be absolute paths. The match patterns use glob-style matching.
 
+Paths containing `..` segments never match ignore patterns and always require login.
+
 <details>
 
 <summary>Example Match Patterns (click to expand)</summary>

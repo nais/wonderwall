@@ -37,6 +37,13 @@ func TestAutoLogin_NeedsLogin(t *testing.T) {
 		{name: "single asterisk does not match nested path", path: "/public/a/b", want: true},
 		{name: "double asterisk matches parent", path: "/static", want: false},
 		{name: "double asterisk matches nested path", path: "/static/a/b", want: false},
+		{name: "parent segment", path: "/static/../private", want: true},
+		{name: "parent segment with path parameter", path: "/static/..;a=b/private", want: true},
+		{name: "trailing parent segment", path: "/public/..", want: true},
+		{name: "parent segment within ignored path", path: "/static/a/../b", want: true},
+		{name: "parent segment when authenticated", path: "/static/../private", authenticated: true, want: false},
+		{name: "consecutive dots within segment", path: "/static/v1..v2", want: false},
+		{name: "segment starting with consecutive dots", path: "/static/..a", want: false},
 		{name: "invalid pattern is ignored", path: "/invalid/[", want: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
