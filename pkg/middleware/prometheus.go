@@ -5,10 +5,12 @@ package middleware
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	chi_middleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -22,6 +24,7 @@ const (
 	serviceName = "wonderwall"
 	reqsName    = "requests_total"
 	latencyName = "request_duration_seconds"
+	unknownHost = "other"
 )
 
 // PrometheusMiddleware is a handler that exposes prometheus metrics for the number of requests,
@@ -63,41 +66,39 @@ func Prometheus(provider string, buckets ...float64) *PrometheusMiddleware {
 }
 
 func (m *PrometheusMiddleware) Handler(next http.Handler) http.Handler {
-	relevantPaths := map[string]bool{
-		paths.OAuth2 + paths.Login:                       true,
-		paths.OAuth2 + paths.LoginCallback:               true,
-		paths.OAuth2 + paths.Logout:                      true,
-		paths.OAuth2 + paths.LogoutCallback:              true,
-		paths.OAuth2 + paths.LogoutFrontChannel:          true,
-		paths.OAuth2 + paths.LogoutBackChannel:           true,
-		paths.OAuth2 + paths.LogoutLocal:                 true,
-		paths.OAuth2 + paths.Ping:                        false,
-		paths.OAuth2 + paths.Session:                     true,
-		paths.OAuth2 + paths.Session + paths.Refresh:     true,
-		paths.OAuth2 + paths.Session + paths.ForwardAuth: true,
+	relevantPaths := []string{
+		paths.OAuth2 + paths.Login,
+		paths.OAuth2 + paths.LoginCallback,
+		paths.OAuth2 + paths.Logout,
+		paths.OAuth2 + paths.LogoutCallback,
+		paths.OAuth2 + paths.LogoutFrontChannel,
+		paths.OAuth2 + paths.LogoutBackChannel,
+		paths.OAuth2 + paths.LogoutLocal,
+		paths.OAuth2 + paths.Session,
+		paths.OAuth2 + paths.Session + paths.Refresh,
+		paths.OAuth2 + paths.Session + paths.ForwardAuth,
 	}
 
 	fn := func(w http.ResponseWriter, r *http.Request) {
-		found := false
-		for path, relevant := range relevantPaths {
-			if strings.HasSuffix(r.URL.Path, path) && relevant {
-				found = true
-				break
-			}
-		}
-
-		if !found {
-			next.ServeHTTP(w, r)
-			return
-		}
-
 		start := time.Now()
 		ww := chi_middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		next.ServeHTTP(ww, r)
-		statusCode := strconv.Itoa(ww.Status())
 		duration := time.Since(start)
-		m.reqs.WithLabelValues(statusCode, r.Method, r.URL.Path, r.Host).Inc()
-		m.latency.WithLabelValues(statusCode, r.Method, r.URL.Path, r.Host).Observe(duration.Seconds())
+
+		// The full route pattern is only known after routing. It includes the ingress path prefix, if any.
+		path := chi.RouteContext(r.Context()).RoutePattern()
+		if !slices.ContainsFunc(relevantPaths, func(suffix string) bool { return strings.HasSuffix(path, suffix) }) {
+			return
+		}
+
+		host := unknownHost
+		if ingress, ok := IngressFrom(r.Context()); ok {
+			host = ingress.Host()
+		}
+
+		statusCode := strconv.Itoa(ww.Status())
+		m.reqs.WithLabelValues(statusCode, r.Method, path, host).Inc()
+		m.latency.WithLabelValues(statusCode, r.Method, path, host).Observe(duration.Seconds())
 	}
 	return http.HandlerFunc(fn)
 }
