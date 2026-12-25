@@ -47,9 +47,10 @@ func (in OpenID) TrustedAudiences() map[string]bool {
 }
 
 func (in OpenID) Validate(c *Config) error {
-	_, ok := jwa.LookupSignatureAlgorithm(in.JWKSFallbackAlg)
-	if !ok {
-		return fmt.Errorf("invalid JWKS fallback algorithm: %q, must be one of %s", in.JWKSFallbackAlg, jwa.SignatureAlgorithms())
+	if in.JWKSFallbackAlg != "" {
+		if _, ok := jwa.LookupSignatureAlgorithm(in.JWKSFallbackAlg); !ok {
+			return fmt.Errorf("invalid JWKS fallback algorithm: %q, must be one of %s", in.JWKSFallbackAlg, jwa.SignatureAlgorithms())
+		}
 	}
 
 	if in.DPoP {
@@ -91,7 +92,7 @@ func openidFlags() {
 	flag.String(OpenIDClientSecret, "", "Client secret for the OpenID client. Overridden by 'openid.client-jwk', if configured.")
 	flag.Bool(OpenIDDPoP, false, "Enable DPoP end-to-end for identity-provider token requests and upstream requests.")
 	flag.String(OpenIDDomainHint, "", "Domain hint to include in authorization request for IdPs that support this parameter (e.g. Entra ID).")
-	flag.String(OpenIDJWKSFallbackAlg, jwa.RS256().String(), "JWA value (as defined in RFC 7518) to assign to provider JWKS keys when their 'alg' header is not set.")
+	flag.String(OpenIDJWKSFallbackAlg, "", "Signing algorithm to assign to provider JWKS keys that do not declare 'alg'. If unset, selected from the provider's metadata.")
 	flag.Bool(OpenIDNewClientAuthJWTType, false, "When enabled, sets the value of the \"typ\" header of the JWT used for client authentication equal to \"client-authentication+jwt\" in accordance with RFC7523bis. If not enabled, the value is set to \"JWT\".")
 	flag.String(OpenIDPostLogoutRedirectURI, "", "URI for redirecting the user after successful logout at the Identity Provider.")
 	flag.String(OpenIDProvider, string(ProviderOpenID), "Provider configuration to load and use, either 'openid', 'azure', 'idporten'.")

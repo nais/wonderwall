@@ -23,7 +23,7 @@ type Provider interface {
 	AuthorizationResponseIssParameterSupported() bool
 	DPoPSigningAlgValuesSupported() Supported
 	EndSessionEndpointURL() url.URL
-	JwksFallbackAlg() jwa.KeyAlgorithm
+	JwksFallbackAlg() jwa.KeyAlgorithm // nil if no fallback is available
 	Issuer() string
 	JwksURI() string
 	PushedAuthorizationRequestEndpoint() string
@@ -125,17 +125,17 @@ func NewProviderConfig(ctx context.Context, cfg *config.Config, clientAssertionA
 		return nil, fmt.Errorf("validating well known configuration: %w", err)
 	}
 
+	fallbackAlg, err := providerCfg.resolveJWKSFallbackAlg(cfg.OpenID.JWKSFallbackAlg)
+	if err != nil {
+		return nil, fmt.Errorf("validating well known configuration: %w", err)
+	}
+
 	endSessionEndpointURL, err := url.Parse(providerCfg.EndSessionEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("parsing end session endpoint URL: %w", err)
 	}
 
 	providerCfg.Print()
-
-	fallbackAlg, ok := jwa.LookupSignatureAlgorithm(cfg.OpenID.JWKSFallbackAlg)
-	if !ok {
-		return nil, fmt.Errorf("invalid JWKS fallback algorithm: %q, must be one of %s", cfg.OpenID.JWKSFallbackAlg, jwa.SignatureAlgorithms())
-	}
 
 	return &provider{
 		endSessionEndpointURL: endSessionEndpointURL,
@@ -190,11 +190,6 @@ func (c *ProviderMetadata) Validate(cfg config.OpenID, clientAssertionAlg jwa.Ke
 		return err
 	}
 
-	err = c.validateJWKSFallbackAlg(cfg.JWKSFallbackAlg)
-	if err != nil {
-		return err
-	}
-
 	return c.validateClientAssertionSigningAlg(clientAssertionAlg)
 }
 
@@ -219,13 +214,35 @@ func (c *ProviderMetadata) validateLocaleValues(locale string) error {
 	return fmt.Errorf("identity provider does not support '%s=%s', must be one of %s", config.OpenIDUILocales, locale, c.UILocalesSupported)
 }
 
-func (c *ProviderMetadata) validateJWKSFallbackAlg(algorithm string) error {
-	// The JWKS is only used to verify id_tokens, so this is the right list.
-	if slices.Contains(c.IDTokenSigningAlgValuesSupported, algorithm) {
-		return nil
+func (c *ProviderMetadata) resolveJWKSFallbackAlg(override string) (jwa.KeyAlgorithm, error) {
+	supported := c.IDTokenSigningAlgValuesSupported
+	if override != "" {
+		alg, ok := lookupPublicKeyAlg(override)
+		if !ok {
+			return nil, fmt.Errorf("invalid JWKS fallback algorithm: %q, must be a supported public-key signing algorithm", override)
+		}
+		if !slices.Contains(supported, override) {
+			return nil, fmt.Errorf("identity provider does not advertise %s=%s for ID token signing (advertised: %q); set it to an advertised signing algorithm or unset it for automatic selection", config.OpenIDJWKSFallbackAlg, override, supported)
+		}
+		return alg, nil
 	}
 
-	return fmt.Errorf("identity provider does not support '%s=%s', must be one of %s", config.OpenIDJWKSFallbackAlg, algorithm, c.IDTokenSigningAlgValuesSupported)
+	// Preserve the old default when it is advertised; otherwise select only an unambiguous public-key algorithm.
+	if slices.Contains(supported, jwa.RS256().String()) {
+		return jwa.RS256(), nil
+	}
+	if len(supported) == 1 {
+		if alg, ok := lookupPublicKeyAlg(supported[0]); ok {
+			return alg, nil
+		}
+	}
+	return nil, nil
+}
+
+// lookupPublicKeyAlg rejects "none" and symmetric algorithms, which can never verify signatures with a provider's public keys.
+func lookupPublicKeyAlg(name string) (jwa.SignatureAlgorithm, bool) {
+	alg, ok := jwa.LookupSignatureAlgorithm(name)
+	return alg, ok && !alg.IsSymmetric() && alg != jwa.NoSignature()
 }
 
 func (c *ProviderMetadata) validateClientAssertionSigningAlg(algorithm jwa.KeyAlgorithm) error {

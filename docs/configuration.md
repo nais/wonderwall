@@ -38,7 +38,7 @@ The following flags are available:
 | `openid.client-secret`             | string   |                      | Client secret for the OpenID client. Overridden by `openid.client-jwk`, if configured.                                                                                                                                                                                             |
 | `openid.dpop`                      | boolean  | `false`              | Use DPoP for identity-provider token requests and authenticated upstream requests. Requires `openid.client-jwk`, compatible provider support, and a DPoP-aware upstream. See [DPoP](dpop.md).                                                                                      |
 | `openid.domain-hint`               | string   |                      | Domain hint to include in authorization request for IdPs that support this parameter (e.g. Entra ID).                                                                                                                                                                              |
-| `openid.jwks-fallback-alg`         | string   | `RS256`              | JWA value (as defined in RFC 7518) to assign to provider JWKS keys when their `alg` header is not set.                                                                                                                                                                             |
+| `openid.jwks-fallback-alg`         | string   |                      | Signing algorithm to assign to provider JWKS keys that do not declare `alg`. If unset, selected from the provider's metadata. See [details](#openidjwks-fallback-alg).                                                                                                             |
 | `openid.new-client-auth-jwt-type`  | bool     | `false`              | When enabled, sets the value of the "typ" header of the JWT used for client authentication equal to "client-authentication+jwt" in accordance with RFC7523bis. If not enabled, the value is set to "JWT".                                                                          |
 | `openid.post-logout-redirect-uri`  | string   |                      | URI for redirecting the user after successful logout at the Identity Provider.                                                                                                                                                                                                     |
 | `openid.provider`                  | string   | `openid`             | Provider configuration to load and use, either `openid`, `azure`, `idporten`.                                                                                                                                                                                                      |
@@ -229,6 +229,23 @@ The paths must be absolute paths. The match patterns use glob-style matching.
         - `/static/vendor/min/some.css`
 
 </details>
+
+---
+
+### `openid.jwks-fallback-alg`
+
+Some identity providers publish JWKS keys without the `alg` parameter.
+Wonderwall needs an algorithm to verify signatures with these keys.
+Keys that declare `alg` are not affected by this setting.
+
+If unset, Wonderwall selects the algorithm from `id_token_signing_alg_values_supported` in the provider's metadata:
+
+1. `RS256`, if advertised.
+2. Otherwise, the only advertised algorithm, if it is a supported public-key algorithm.
+3. Otherwise, none. Tokens signed with keys that lack `alg` are rejected, and Wonderwall logs a warning the first time it encounters such a key.
+
+Set this if the provider signs with a different algorithm than the one selected.
+The value must be a public-key algorithm that the provider advertises, otherwise Wonderwall fails to start.
 
 ---
 

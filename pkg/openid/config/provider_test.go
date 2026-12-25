@@ -19,9 +19,8 @@ import (
 
 func TestProviderMetadata_Validate(t *testing.T) {
 	metadata := &openidconfig.ProviderMetadata{
-		ACRValuesSupported:               openidconfig.Supported{"idporten-loa-substantial", "idporten-loa-high"},
-		UILocalesSupported:               openidconfig.Supported{"nb", "nb", "en", "se"},
-		IDTokenSigningAlgValuesSupported: openidconfig.Supported{"RS256"},
+		ACRValuesSupported: openidconfig.Supported{"idporten-loa-substantial", "idporten-loa-high"},
+		UILocalesSupported: openidconfig.Supported{"nb", "nb", "en", "se"},
 	}
 
 	for _, tt := range []struct {
@@ -54,11 +53,6 @@ func TestProviderMetadata_Validate(t *testing.T) {
 			config:    config.OpenID{ACRValues: "Level3"},
 			assertion: assert.NoError,
 		},
-		{
-			name:      "invalid signing algorithm",
-			config:    config.OpenID{JWKSFallbackAlg: "HS256"},
-			assertion: assert.Error,
-		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := mock.Config()
@@ -67,9 +61,6 @@ func TestProviderMetadata_Validate(t *testing.T) {
 			}
 			if tt.config.UILocales != "" {
 				cfg.OpenID.UILocales = tt.config.UILocales
-			}
-			if tt.config.JWKSFallbackAlg != "" {
-				cfg.OpenID.JWKSFallbackAlg = tt.config.JWKSFallbackAlg
 			}
 
 			err := metadata.Validate(cfg.OpenID, nil)
@@ -104,10 +95,7 @@ func TestProviderMetadata_ValidateClientAssertionSigningAlg(t *testing.T) {
 			cfg.OpenID.ACRValues = ""
 			cfg.OpenID.UILocales = ""
 
-			metadata := &openidconfig.ProviderMetadata{
-				IDTokenSigningAlgValuesSupported:           openidconfig.Supported{cfg.OpenID.JWKSFallbackAlg},
-				TokenEndpointAuthSigningAlgValuesSupported: tt.supported,
-			}
+			metadata := &openidconfig.ProviderMetadata{TokenEndpointAuthSigningAlgValuesSupported: tt.supported}
 			tt.assertion(t, metadata.Validate(cfg.OpenID, tt.clientAlg))
 		})
 	}
@@ -141,6 +129,80 @@ func TestNewProviderConfig_CancelledContext(t *testing.T) {
 
 	_, err := openidconfig.NewProviderConfig(ctx, cfg, nil)
 	assert.Error(t, err)
+}
+
+func TestNewProviderConfig_JWKSFallbackAlg(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		override   string
+		advertised []string
+		// want is the expected fallback algorithm; empty means no fallback.
+		want    string
+		wantErr string
+	}{
+		{name: "unset selects sole asymmetric algorithm", advertised: []string{"PS256"}, want: "PS256"},
+		{name: "unset prefers RS256 when advertised", advertised: []string{"PS256", "RS256"}, want: "RS256"},
+		{name: "unset with multiple non-RS256 algorithms selects nothing", advertised: []string{"PS256", "ES256"}},
+		{name: "unset with no advertised algorithms selects nothing"},
+		{name: "unset with only none selects nothing", advertised: []string{"none"}},
+		{name: "unset with only symmetric selects nothing", advertised: []string{"HS256"}},
+		{name: "unset with unknown algorithm selects nothing", advertised: []string{"FOO256"}},
+		{name: "explicit override wins over RS256", override: "PS256", advertised: []string{"RS256", "PS256"}, want: "PS256"},
+		{
+			name:       "explicit override must be advertised",
+			override:   "PS256",
+			advertised: []string{"RS256"},
+			wantErr:    `openid.jwks-fallback-alg=PS256 for ID token signing (advertised: ["RS256"])`,
+		},
+		{
+			name:     "explicit override with no advertised algorithms fails",
+			override: "RS256",
+			wantErr:  "openid.jwks-fallback-alg=RS256",
+		},
+		{
+			name:       "explicit override must be recognized",
+			override:   "bogus",
+			advertised: []string{"RS256"},
+			wantErr:    `invalid JWKS fallback algorithm: "bogus"`,
+		},
+		{
+			name:       "explicit override must not be none",
+			override:   "none",
+			advertised: []string{"none"},
+			wantErr:    `invalid JWKS fallback algorithm: "none"`,
+		},
+		{
+			name:       "explicit override must not be symmetric",
+			override:   "HS256",
+			advertised: []string{"HS256"},
+			wantErr:    `invalid JWKS fallback algorithm: "HS256"`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				assert.NoError(t, json.NewEncoder(w).Encode(openidconfig.ProviderMetadata{
+					IDTokenSigningAlgValuesSupported: tt.advertised,
+				}))
+			}))
+			t.Cleanup(server.Close)
+			cfg := &config.Config{OpenID: config.OpenID{WellKnownURL: server.URL, JWKSFallbackAlg: tt.override}}
+
+			provider, err := openidconfig.NewProviderConfig(t.Context(), cfg, nil)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			alg := provider.JwksFallbackAlg()
+			if tt.want == "" {
+				assert.Nil(t, alg)
+				return
+			}
+			require.NotNil(t, alg)
+			assert.Equal(t, tt.want, alg.String())
+		})
+	}
 }
 
 func TestNewConfig_DPoPRequiresProviderSupport(t *testing.T) {
